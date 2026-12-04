@@ -31,7 +31,7 @@ def verify_artifact(artifact: Path, label: str) -> None:
             text=True,
             capture_output=True,
         ).stdout.strip()
-        if version_out != "legends-sa3 0.1.8":
+        if version_out != "legends-sa3 0.2.0":
             raise RuntimeError(f"Unexpected version output: {version_out!r}")
         run([str(cli), "skill", "validate"])
         install_target = root / "skills"
@@ -55,6 +55,7 @@ def verify_artifact(artifact: Path, label: str) -> None:
                 f"{label} portable knowledge mismatch: {sorted(actual_references)}"
             )
         run([str(cli), "doctor"])
+        run([str(cli), "download-model", "--list-models", "--json"])
         run(
             [
                 str(cli),
@@ -89,10 +90,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Install and smoke-test built wheel and source artifacts.")
     parser.add_argument("--dist", type=Path, default=Path("dist"))
     args = parser.parse_args()
-    wheels = sorted(args.dist.glob("legends_stable_audio_3-0.1.8-*.whl"))
-    sdists = sorted(args.dist.glob("legends_stable_audio_3-0.1.8.tar.gz"))
+    wheels = sorted(args.dist.glob("legends_stable_audio_3-0.2.0-*.whl"))
+    sdists = sorted(args.dist.glob("legends_stable_audio_3-0.2.0.tar.gz"))
     if len(wheels) != 1 or len(sdists) != 1:
-        raise SystemExit("Expected exactly one v0.1.8 wheel and one v0.1.8 sdist")
+        raise SystemExit("Expected exactly one v0.2.0 wheel and one v0.2.0 sdist")
     verify_artifact(wheels[0].resolve(), "wheel")
     verify_artifact(sdists[0].resolve(), "sdist")
     return 0

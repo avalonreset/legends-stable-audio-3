@@ -1,0 +1,383 @@
+{
+  "schema": "legends.routes/v1",
+  "module": "legends-stable-audio-3",
+  "version": "0.2.0",
+  "entrypoints": [
+    "legends-sa3"
+  ],
+  "ambient_mcp": false,
+  "pricing_model": {
+    "currency": "Stability Platform credits (1 credit = $0.01)",
+    "verified_date": "2026-12-03",
+    "hosted_large_published_credits": 8,
+    "hosted_large_conservative_credits": 26,
+    "preflight_default_credits": 26,
+    "credit_pools": {
+      "platform_rest": "STABILITY_API_KEY account balance (separate from stableaudio.com web credits)",
+      "web_studio": "stableaudio.com web account credits (not used by legends-sa3 REST CLI)",
+      "local": "$0 local compute (hardware and electricity only)"
+    },
+    "notes": [
+      "Live Stability AI docs (platform.stability.ai/pricing, platform.stability.ai/llms.txt, and docs.stability.ai/api-reference/stable-audio/*.md verified 2026-12-03) list 8 credits ($0.08) per Stable Audio 3 generation.",
+      "Earlier v2beta references listed 26 credits ($0.26) per generation; preflight defaults retain the conservative 26-credit ceiling so budgets never silently underestimate spend.",
+      "Verify live account pricing and balance before passing --confirmed-live-credits and --confirm-paid to legends-sa3 large generate; actual billed credit headers are printed and recorded in receipts whenever returned by the API."
+    ]
+  },
+  "adjacent_reference_surfaces": [
+    {
+      "id": "stability-docs-mcp",
+      "name": "Stability AI Official Docs MCP Server",
+      "url": "https://docs.stability.ai/mcp",
+      "docs_url": "https://docs.stability.ai/ai/docs-mcp",
+      "platform_url": "https://platform.stability.ai",
+      "transport": "streamable-http",
+      "auth": "none (public, read-only documentation)",
+      "ambient_mcp": false,
+      "cost": "$0 (0 credits; documentation lookup only, never calls paid generation endpoints)",
+      "notes": "Optional adjacent reference surface for coding agents reading live Stability AI API docs; never required by legends-sa3."
+    }
+  ],
+  "local_models": [
+    {
+      "key": "stable-audio-3-medium",
+      "aliases": [
+        "medium"
+      ],
+      "repo_id": "stabilityai/stable-audio-3-medium",
+      "revision": "d4d3579395a8ac0df4ab13b5b1d7138ce7290f81",
+      "gated": true,
+      "license": "Stability AI Community License + Gemma Terms",
+      "approx_size_gb": 9.7,
+      "cost_tag": "$0-local-weights-gated"
+    },
+    {
+      "key": "stable-audio-3-medium-base",
+      "aliases": [
+        "medium-base"
+      ],
+      "repo_id": "stabilityai/stable-audio-3-medium-base",
+      "revision": "c397d9a6912dc8b1f71a80e7b9673f4d307e7f8c",
+      "gated": false,
+      "license": "Stability AI Community License + Gemma Terms",
+      "approx_size_gb": 9.7,
+      "cost_tag": "$0-local-weights-public"
+    },
+    {
+      "key": "stable-audio-3-small-music",
+      "aliases": [
+        "small-music"
+      ],
+      "repo_id": "stabilityai/stable-audio-3-small-music",
+      "revision": "8bdfb53c6b0fbc62113cd571fd37373efe15fa14",
+      "gated": true,
+      "license": "Stability AI Community License + Gemma Terms",
+      "approx_size_gb": 3.3,
+      "cost_tag": "$0-local-weights-gated"
+    },
+    {
+      "key": "stable-audio-3-small-sfx",
+      "aliases": [
+        "small-sfx"
+      ],
+      "repo_id": "stabilityai/stable-audio-3-small-sfx",
+      "revision": "05ca3857881c94a2b84026b1111c537d78f5f9f0",
+      "gated": true,
+      "license": "Stability AI Community License + Gemma Terms",
+      "approx_size_gb": 3.3,
+      "cost_tag": "$0-local-weights-gated"
+    },
+    {
+      "key": "stable-audio-3-optimized",
+      "aliases": [
+        "optimized"
+      ],
+      "repo_id": "stabilityai/stable-audio-3-optimized",
+      "revision": "30cb2644da54bfa63275d1bc7f1fa67fc718680f",
+      "gated": false,
+      "license": "Stability AI Community License + Gemma Terms",
+      "approx_size_gb": 135.1,
+      "cost_tag": "$0-local-weights-public-large"
+    },
+    {
+      "key": "stable-audio-open-small",
+      "aliases": [
+        "open-small"
+      ],
+      "repo_id": "stabilityai/stable-audio-open-small",
+      "revision": "ea2772170fc06f80dfd02bea6e57a44d9d4bc9d3",
+      "gated": true,
+      "license": "Stability AI Community License",
+      "approx_size_gb": 1.6,
+      "cost_tag": "$0-local-weights-gated"
+    }
+  ],
+  "lora_studio": {
+    "repo_url": "https://github.com/dada-bots/underfit",
+    "pinned_commit": "3cb098f6b402940a09bf950c934d8b2a1e250f9f",
+    "license": "MIT",
+    "license_sha256": "073a815ba79b8f629ef29f6a0699c14233fe18ae40daea8245941bb410bc8a09",
+    "cost_tag": "$0-local-training"
+  },
+  "routes": [
+    {
+      "id": "legends-sa3:doctor",
+      "cli": "legends-sa3",
+      "command": "doctor [--offline] [--json|--text]",
+      "surface": "local-diagnostics",
+      "summary": "Inspect Python, FFmpeg/FFprobe, PyTorch, CUDA/MPS, stable_audio_3 runtime, and VRAM readiness offline.",
+      "mode": "read-only",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-offline",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:prompt",
+      "cli": "legends-sa3",
+      "command": "prompt [--style TEXT] [--recipe NAME] [--bpm N|--omit-bpm] [--allow-vocals] [--count N]",
+      "surface": "planning",
+      "summary": "Preview structured Stable Audio 3 metadata-plus-prose prompts and negative-prompt guidance status.",
+      "mode": "read-only",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-offline",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:plan",
+      "cli": "legends-sa3",
+      "command": "plan [--hours N|--minutes N] [--vram-gb N] [--track-seconds auto|N] [--crossfade N]",
+      "surface": "local-medium",
+      "summary": "Calculate VRAM-aware segment duration, crossfade overlap math, and track counts for local batches.",
+      "mode": "read-only",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-offline",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:production-plan",
+      "cli": "legends-sa3",
+      "command": "production-plan --minutes N [--song-seconds 380] [--overlap-estimate 12] [--runtime-intent approximate|minimum|exact] [--credits-per-job 26]",
+      "surface": "hosted-large",
+      "summary": "Plan full-song hosted Large sets with both published (8-credit) and conservative (26-credit) preflight estimates.",
+      "mode": "read-only",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0 (preflight planning only)",
+      "cost_tag": "$0-offline-preflight",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:download-model",
+      "cli": "legends-sa3",
+      "command": "download-model [--list-models [--json]] | [--model KEY] --output DIR [--revision 40-HEX-SHA]",
+      "surface": "local-models",
+      "summary": "List or download allowlisted Stability AI Hugging Face weights at pinned 40-char SHAs with pickle/symlink blocking.",
+      "mode": "network-download",
+      "requires_confirmation": false,
+      "auth": "hf-token-for-gated-models",
+      "credit_cost": "0",
+      "cost_tag": "$0-local-download",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:generate",
+      "cli": "legends-sa3",
+      "command": "generate --model-dir DIR --output DIR [--stable-audio-repo DIR] [--style TEXT] [--lora-ckpt-path FILE] [--lora-strength F] [--overwrite]",
+      "surface": "local-medium",
+      "summary": "Generate resumable local GPU batches with sequential seeds, optional native .safetensors LoRA/DoRA adapters, and MP3 mixing.",
+      "mode": "local-compute",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-local-gpu",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:analyze",
+      "cli": "legends-sa3",
+      "command": "analyze --input-dir DIR [--pattern '*.mp3'] [--json-output FILE] [--overwrite]",
+      "surface": "downstream-mixer",
+      "summary": "Scan audio stems in 100 ms dBFS windows to detect near-silent dead air, quiet tails, and active cue starts.",
+      "mode": "read-only",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-local-cpu",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:mix",
+      "cli": "legends-sa3",
+      "command": "mix --input-dir DIR --output FILE.mp3 [--crossfade 12] [--mix-policy active-cue|strict] [--quality-gate warn|fail|off] [--overwrite]",
+      "surface": "downstream-mixer",
+      "summary": "Stream sequential 32-bit float crossfades into a 320 kbps MP3 master with manifest and ffprobe duration check.",
+      "mode": "write-local",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-local-cpu",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:arrange",
+      "cli": "legends-sa3",
+      "command": "arrange --plan FILE.json --output FILE.wav [--overwrite] [--allow-external-sources]",
+      "surface": "downstream-mixer",
+      "summary": "Render explicit per-pair musical cues and independent fades to unclipped 32-bit float WAV with SHA-256 receipt.",
+      "mode": "write-local",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-local-cpu",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:large-plan",
+      "cli": "legends-sa3",
+      "command": "large plan [--operation text-to-audio|audio-to-audio|inpaint] --prompt TEXT [--duration 380] [--credits-per-job N]",
+      "surface": "hosted-large",
+      "summary": "Validate and preview a Stability Platform v2beta Stable Audio 3 REST request offline with 8-vs-26 credit warning.",
+      "mode": "read-only",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0 (preview only)",
+      "cost_tag": "$0-offline-preflight",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:large-generate",
+      "cli": "legends-sa3",
+      "command": "large generate [--operation text-to-audio|audio-to-audio|inpaint] --prompt TEXT --output FILE --confirmed-live-credits N --confirm-paid [--overwrite]",
+      "surface": "hosted-large",
+      "summary": "Submit one credit-confirmed Stable Audio 3 Large REST job, write atomic pending receipt, poll, verify bytes/SHA-256, and print any billed credit headers.",
+      "mode": "paid-api",
+      "requires_confirmation": true,
+      "auth": "env:STABILITY_API_KEY",
+      "credit_cost": "8 credits published ($0.08) / 26 credits conservative ceiling ($0.26); verify live balance",
+      "cost_tag": "paid-stability-credits",
+      "paid_api": true
+    },
+    {
+      "id": "legends-sa3:large-result",
+      "cli": "legends-sa3",
+      "command": "large result --generation-id ID --output FILE [--output-format wav|mp3] [--overwrite]",
+      "surface": "hosted-large",
+      "summary": "Resume polling and download an existing paid Stable Audio 3 Large job via GET without re-submitting or double-billing.",
+      "mode": "network-recovery",
+      "requires_confirmation": false,
+      "auth": "env:STABILITY_API_KEY",
+      "credit_cost": "0 additional credits (recovers existing paid job)",
+      "cost_tag": "$0-recovery-get",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:lora-studio-status",
+      "cli": "legends-sa3",
+      "command": "lora-studio status [--root DIR] [--adapters-dir DIR]",
+      "surface": "lora-studio",
+      "summary": "Verify pinned Underfit checkout integrity (origin, commit 3cb098f6..., required files, MIT hash) and count imported adapters.",
+      "mode": "read-only",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-local",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:lora-studio-install",
+      "cli": "legends-sa3",
+      "command": "lora-studio install [--root DIR] [--update] [--run-underfit-install] [--with-setup] [--backend sa3|sat]",
+      "surface": "lora-studio",
+      "summary": "Clone or update the commit-pinned Underfit LoRA Studio repository with explicit opt-in before running install.sh.",
+      "mode": "write-local",
+      "requires_confirmation": true,
+      "auth": "optional-hf-for-with-setup",
+      "credit_cost": "0",
+      "cost_tag": "$0-local-install",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:lora-studio-start",
+      "cli": "legends-sa3",
+      "command": "lora-studio start [--root DIR] [--host 127.0.0.1] [--port 8787]",
+      "surface": "lora-studio",
+      "summary": "Launch the verified Underfit LoRA Studio dashboard in the foreground on loopback 127.0.0.1 by default.",
+      "mode": "local-server",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-local-server",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:lora-studio-import",
+      "cli": "legends-sa3",
+      "command": "lora-studio import SOURCE.safetensors [--name NAME] [--source-run ID] [--overwrite]",
+      "surface": "lora-studio",
+      "summary": "Import a trained .safetensors adapter checkpoint into .legends/adapters with a SHA-256 manifest.",
+      "mode": "write-local",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-local",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:lora-studio-list-adapters",
+      "cli": "legends-sa3",
+      "command": "lora-studio list-adapters [--adapters-dir DIR]",
+      "surface": "lora-studio",
+      "summary": "List imported native Stable Audio 3 .safetensors adapters and their manifest hashes.",
+      "mode": "read-only",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-local",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:skill-path",
+      "cli": "legends-sa3",
+      "command": "skill path",
+      "surface": "agent-bundle",
+      "summary": "Print the installed path of the bundled operating reference library.",
+      "mode": "read-only",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-offline",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:skill-validate",
+      "cli": "legends-sa3",
+      "command": "skill validate [--path DIR]",
+      "surface": "agent-bundle",
+      "summary": "Validate the bundled RECIPE.md reference library and link portability.",
+      "mode": "read-only",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-offline",
+      "paid_api": false
+    },
+    {
+      "id": "legends-sa3:skill-install",
+      "cli": "legends-sa3",
+      "command": "skill install --target DIR",
+      "surface": "agent-bundle",
+      "summary": "Install the bundled operating reference library into an explicit directory without mutating global agent config.",
+      "mode": "write-local",
+      "requires_confirmation": false,
+      "auth": "none",
+      "credit_cost": "0",
+      "cost_tag": "$0-local",
+      "paid_api": false
+    }
+  ]
+}

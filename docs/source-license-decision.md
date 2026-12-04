@@ -49,7 +49,7 @@ Its public provenance statement does not claim Stability AI endorsement.
 The direct and optional dependencies examined for the source candidate use
 permissive license families compatible with Apache-2.0 in ordinary dependency
 use. The optional Underfit bridge is pinned to reviewed commit
-`8a96800a58c0e8b82327fc04ac31c473ed900b73`; its MIT license and downloaded
+`3cb098f6b402940a09bf950c934d8b2a1e250f9f`; its MIT license and downloaded
 installer effects are documented separately. Release automation must regenerate
 an exact SBOM, vulnerability report, and dependency-license report from the
 release constraints before publication.
@@ -73,4 +73,4 @@ not grant rights in those third-party marks.
 - Stable Audio 3 Medium model card:
   `https://huggingface.co/stabilityai/stable-audio-3-medium`
 - Underfit reviewed source:
-  `https://github.com/dada-bots/underfit/tree/8a96800a58c0e8b82327fc04ac31c473ed900b73`
+  `https://github.com/dada-bots/underfit/tree/3cb098f6b402940a09bf950c934d8b2a1e250f9f`

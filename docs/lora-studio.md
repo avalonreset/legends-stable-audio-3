@@ -24,8 +24,11 @@ legends-sa3 lora-studio install
 This creates `.legends/lora-studio/underfit` by default. It verifies that the
 checkout origin is `https://github.com/dada-bots/underfit`, checks out the
 reviewed immutable commit
-`8a96800a58c0e8b82327fc04ac31c473ed900b73`, and verifies its exact commit,
-required files, and MIT license SHA-256 before use. It does not run Underfit's
+`3cb098f6b402940a09bf950c934d8b2a1e250f9f`, and verifies its exact commit,
+required files, and MIT license SHA-256 before use. This reviewed pin includes
+DoRA row-norm bake-on-save (`save_lora_step`) and the Stable Audio 3 Gradio
+`--pretrained-name` fix so explicit checkpoint paths win over dashboard
+registry keys. It does not run Underfit's
 setup flow unless you ask for it. Custom repository/ref overrides are not
 accepted by the public CLI.
 
@@ -153,8 +156,8 @@ The default `.legends/` folder is ignored for this reason.
 ## Sources
 
 - Underfit:
-  `https://github.com/dada-bots/underfit/tree/8a96800a58c0e8b82327fc04ac31c473ed900b73`
+  `https://github.com/dada-bots/underfit/tree/3cb098f6b402940a09bf950c934d8b2a1e250f9f`
 - Underfit MIT license:
-  `https://github.com/dada-bots/underfit/blob/8a96800a58c0e8b82327fc04ac31c473ed900b73/LICENSE`
+  `https://github.com/dada-bots/underfit/blob/3cb098f6b402940a09bf950c934d8b2a1e250f9f/LICENSE`
 - Stable Audio 3 Medium:
   `https://huggingface.co/stabilityai/stable-audio-3-medium`

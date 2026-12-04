@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 UNDERFIT_REPO_URL = "https://github.com/dada-bots/underfit"
-UNDERFIT_COMMIT = "8a96800a58c0e8b82327fc04ac31c473ed900b73"
+UNDERFIT_COMMIT = "3cb098f6b402940a09bf950c934d8b2a1e250f9f"
 UNDERFIT_LICENSE = "MIT"
 UNDERFIT_LICENSE_SHA256 = "073a815ba79b8f629ef29f6a0699c14233fe18ae40daea8245941bb410bc8a09"
 DEFAULT_STUDIO_DIR = Path(".legends") / "lora-studio" / "underfit"

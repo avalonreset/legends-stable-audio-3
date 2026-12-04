@@ -10,6 +10,13 @@ from pathlib import Path
 
 import numpy as np
 
+from .hosted import (
+    CONSERVATIVE_REFERENCE_CREDITS,
+    CREDIT_DISCREPANCY_WARNING,
+    PRICING_VERIFIED_DATE,
+    PUBLISHED_REFERENCE_CREDITS,
+    REFERENCE_CREDITS,
+)
 from .mixer import decode_audio, write_audio
 
 
@@ -23,7 +30,7 @@ def _number(value: object, name: str, minimum: float = 0) -> float:
 
 def plan_production(
     *, minutes: float, song_seconds: float = 380, overlap_estimate: float = 12,
-    runtime_intent: str = "approximate", credits_per_job: float = 26,
+    runtime_intent: str = "approximate", credits_per_job: float = REFERENCE_CREDITS,
 ) -> dict:
     """Overlap is a count estimate, never an instruction to trim to a clock."""
     target = _number(minutes, "minutes", 0.01) * 60
@@ -41,8 +48,15 @@ def plan_production(
         "target_seconds": target, "runtime_intent": runtime_intent,
         "overlap_estimate_seconds": overlap,
         "estimated_mix_seconds": count * duration - (count - 1) * overlap,
+        "credits_per_job": cost,
         "estimated_credits": count * cost,
+        "published_reference_credits": PUBLISHED_REFERENCE_CREDITS,
+        "conservative_reference_credits": CONSERVATIVE_REFERENCE_CREDITS,
+        "estimated_credits_at_published_rate": count * PUBLISHED_REFERENCE_CREDITS,
+        "estimated_credits_at_conservative_rate": count * CONSERVATIVE_REFERENCE_CREDITS,
+        "pricing_verified_date": PRICING_VERIFIED_DATE,
         "pricing_status": "reference only; verify live price before spending",
+        "pricing_warning": CREDIT_DISCREPANCY_WARNING,
         "duration_reason": "maximize usable music per flat-rate generation",
         "trim_to_target": False,
         "exact_edit_required": runtime_intent == "exact",

@@ -58,10 +58,13 @@ Before any paid API or web-studio generation:
 4. state call count and maximum expected cost;
 5. obtain authorization for that scoped run.
 
-The Platform reference listed 26 credits per successful Stable Audio 3 request
-when this skill was refreshed on 2026-09-02. This is dated evidence, not a
-promise. Verify it live immediately before spending. Never record an API key.
-Download, verify, and hash successful hosted results promptly.
+Live Platform docs (`https://platform.stability.ai/pricing`, `llms.txt`, and
+the v2beta API reference verified on 2026-12-03) list 8 credits ($0.08) per
+successful Stable Audio 3 request, while earlier v2beta references listed 26
+credits ($0.26). Preflight planners keep the conservative 26-credit ceiling so
+budgets never silently underestimate spend. Verify live pricing and balance
+immediately before spending. Never record an API key. Download, verify, and
+hash successful hosted results promptly.
 
 For browser work, prove the prompt, mode, length, displayed model, balance, and
 enabled Start control before generation. Afterward, prove the result, credit

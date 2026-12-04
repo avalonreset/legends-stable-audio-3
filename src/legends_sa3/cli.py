@@ -9,8 +9,11 @@ from pathlib import Path
 
 from . import __version__
 from .doctor import ffprobe_duration, run_doctor
-from .hf_download import download_model
+from .hf_download import MODEL_REPOS, download_model, list_models, resolve_model_spec
 from .hosted import (
+    CONSERVATIVE_REFERENCE_CREDITS,
+    PUBLISHED_REFERENCE_CREDITS,
+    REFERENCE_CREDITS,
     HostedAPIError,
     LargeRequest,
     poll_large_result,
@@ -192,7 +195,26 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_download_model(args: argparse.Namespace) -> int:
+    if getattr(args, "list_models", False):
+        models = list_models()
+        if getattr(args, "json", False):
+            print(json.dumps({"models": models}, indent=2))
+            return 0
+        for item in models:
+            aliases = ", ".join(item["aliases"])
+            gated_label = "gated (hf auth login required)" if item["gated"] else "public"
+            print(f"{item['key']} (alias: {aliases})")
+            print(f"  repo_id: {item['repo_id']}")
+            print(f"  revision: {item['revision']}")
+            print(f"  access: {gated_label}")
+            print(f"  license: {item['license']}")
+            print(f"  size: {item['size_guidance']}")
+            print(f"  notes: {item['notes']}")
+        return 0
+    if not args.output:
+        raise SystemExit("--output is required unless --list-models is specified")
     try:
+        spec = resolve_model_spec(args.model)
         path = download_model(
             args.model,
             Path(args.output),
@@ -200,6 +222,11 @@ def cmd_download_model(args: argparse.Namespace) -> int:
         )
     except (OSError, RuntimeError, ValueError) as error:
         raise SystemExit(str(error)) from error
+    resolved_revision = (args.revision or spec.revision).strip().lower()
+    print(f"model: {spec.key}")
+    print(f"repo_id: {spec.repo_id}")
+    print(f"revision: {resolved_revision}")
+    print(f"license: {spec.license_summary}")
     print(f"Downloaded model files to {path}")
     return 0
 
@@ -562,10 +589,22 @@ def _large_output_paths(args: argparse.Namespace) -> tuple[Path, Path]:
     return output, receipt
 
 
+def _print_billing_summary(result: dict[str, object]) -> None:
+    billed = result.get("billed_credits")
+    headers = result.get("billing_headers") or {}
+    if billed is not None:
+        print(f"billed_credits: {billed}")
+    if isinstance(headers, dict):
+        for key, value in sorted(headers.items()):
+            print(f"billing_header.{key}: {value}")
+    if billed is None and not headers:
+        print("billed_credits: not returned in API headers (verify live Stability account balance)")
+
+
 def cmd_large_plan(args: argparse.Namespace) -> int:
     try:
         request = _large_request(args)
-        plan = request.public_plan()
+        plan = request.public_plan(credits_per_job=getattr(args, "credits_per_job", None))
         audio_duration = _preflight_large_audio(request)
         if audio_duration is not None:
             plan["audio_duration_seconds"] = round(audio_duration, 3)
@@ -596,6 +635,10 @@ def cmd_large_generate(args: argparse.Namespace) -> int:
     except (FileExistsError, ValueError) as error:
         raise SystemExit(str(error)) from error
     print(f"confirmed_live_credits: {args.confirmed_live_credits}")
+    print(
+        f"pricing_reference: published={PUBLISHED_REFERENCE_CREDITS} credits, "
+        f"conservative_ceiling={CONSERVATIVE_REFERENCE_CREDITS} credits"
+    )
     print(f"endpoint: {request.endpoint}")
     try:
         generation_id = submit_large(request, api_key, timeout=args.request_timeout)
@@ -630,6 +673,7 @@ def cmd_large_generate(args: argparse.Namespace) -> int:
         raise SystemExit(str(error)) from error
     print(f"output: {output}")
     print(f"sha256: {result['sha256']}")
+    _print_billing_summary(result)
     print(f"receipt: {receipt}")
     return 0
 
@@ -662,6 +706,7 @@ def cmd_large_result(args: argparse.Namespace) -> int:
     print(f"generation_id: {args.generation_id}")
     print(f"output: {output}")
     print(f"sha256: {result['sha256']}")
+    _print_billing_summary(result)
     print(f"receipt: {receipt}")
     return 0
 
@@ -829,7 +874,16 @@ def build_parser() -> argparse.ArgumentParser:
     production.add_argument("--overlap-estimate", type=float, default=12)
     production.add_argument("--runtime-intent", choices=["approximate", "minimum", "exact"],
                             default="approximate")
-    production.add_argument("--credits-per-job", type=float, default=26)
+    production.add_argument(
+        "--credits-per-job",
+        type=float,
+        default=REFERENCE_CREDITS,
+        help=(
+            "Reference credit cost per job for preflight budgeting. Defaults to the conservative "
+            f"{REFERENCE_CREDITS}-credit ceiling; live Stability pricing lists "
+            f"{PUBLISHED_REFERENCE_CREDITS} credits (verify live balance before spending)."
+        ),
+    )
     production.set_defaults(func=cmd_production_plan)
 
     arrange = sub.add_parser("arrange", help="Render explicit per-pair musical cues to WAV")
@@ -850,13 +904,34 @@ def build_parser() -> argparse.ArgumentParser:
     doctor_fmt.add_argument("--text", action="store_true", help="Print human-readable key/value lines")
     doctor.set_defaults(func=cmd_doctor)
 
-    download = sub.add_parser("download-model")
-    download.add_argument("--model", default="medium")
-    download.add_argument("--output", required=True)
+    download = sub.add_parser(
+        "download-model",
+        help="Download allowlisted Stability AI weights at a pinned 40-char Hugging Face commit SHA",
+    )
+    download.add_argument(
+        "--model",
+        default="medium",
+        choices=sorted(MODEL_REPOS),
+        help=(
+            "Pinned Hugging Face model key or short alias (default: medium -> "
+            "stable-audio-3-medium). Run --list-models for SHAs, license, and size guidance."
+        ),
+    )
+    download.add_argument("--output", help="Destination directory for downloaded model files")
     download.add_argument(
         "--revision",
         default=None,
-        help="Optional Hugging Face commit revision (defaults to the pinned upstream commit)",
+        help="Optional 40-char Hugging Face commit SHA override (defaults to the pinned upstream commit)",
+    )
+    download.add_argument(
+        "--list-models",
+        action="store_true",
+        help="List all allowlisted models, pinned 40-char SHAs, license terms, and size guidance",
+    )
+    download.add_argument(
+        "--json",
+        action="store_true",
+        help="Print --list-models output as JSON",
     )
     download.set_defaults(func=cmd_download_model)
 
@@ -929,6 +1004,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     large_plan = large_sub.add_parser("plan", help="Preview a request without spending credits")
     add_large_request_args(large_plan)
+    large_plan.add_argument(
+        "--credits-per-job",
+        type=float,
+        default=None,
+        help=(
+            "Optional credit estimate override for preflight budgeting; defaults to the conservative "
+            f"{REFERENCE_CREDITS}-credit ceiling (live Stability pricing lists "
+            f"{PUBLISHED_REFERENCE_CREDITS} credits vs historical {REFERENCE_CREDITS} credits)."
+        ),
+    )
     large_plan.set_defaults(func=cmd_large_plan)
 
     large_generate = large_sub.add_parser("generate", help="Submit and download one paid Large request")

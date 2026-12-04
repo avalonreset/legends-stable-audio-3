@@ -45,7 +45,19 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(plan["song_count"], 4)
         self.assertEqual(plan["estimated_mix_seconds"], 1484)
         self.assertEqual(plan["estimated_credits"], 104)
+        self.assertEqual(plan["published_reference_credits"], 8)
+        self.assertEqual(plan["conservative_reference_credits"], 26)
+        self.assertEqual(plan["estimated_credits_at_published_rate"], 32)
+        self.assertEqual(plan["estimated_credits_at_conservative_rate"], 104)
+        self.assertIn("8 credits", plan["pricing_warning"])
+        self.assertIn("26 credits", plan["pricing_warning"])
         self.assertFalse(plan["trim_to_target"])
+
+    def test_production_plan_configurable_credits_override_preserves_ceiling(self):
+        plan = plan_production(minutes=20, credits_per_job=8)
+        self.assertEqual(plan["credits_per_job"], 8.0)
+        self.assertEqual(plan["estimated_credits"], 32.0)
+        self.assertEqual(plan["estimated_credits_at_conservative_rate"], 104)
 
     def test_exact_edit_is_explicit_and_separate(self):
         plan = plan_production(minutes=20, runtime_intent="exact")

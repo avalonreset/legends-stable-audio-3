@@ -95,8 +95,9 @@ Accept: audio/*
 The result endpoint requires `Accept: audio/*`; format-specific values such as `audio/wav` are rejected with HTTP 400. The submitted `output_format` selects WAV or MP3, and the client validates the returned media type and file signature. Recovery downloads the existing job and does not spend another generation credit charge.
 
 HTTP `202` means the generation remains in progress. HTTP `200` returns the
-audio bytes; preserve `seed`, `finish-reason`, and `x-request-id` response
-headers. The CLI validates the response media type and WAV/MP3 signature before
+audio bytes; preserve `seed`, `finish-reason`, `x-request-id`, and any billed
+credit response headers (`x-credits-used`, `x-credits-billed`,
+`x-credits-remaining`, etc.). The CLI validates the response media type and WAV/MP3 signature before
 writing it. Handle `400`, `403`, `422`, `429`, and `500` explicitly. Do not blindly
 retry paid submissions after an ambiguous network failure because the first job
 may already exist.
@@ -116,10 +117,14 @@ may already exist.
 | `strength` | 0-1 for audio-to-audio | 1 |
 | `mask_start`, `mask_end` | inpaint range within the requested duration | 30, 380 upstream |
 
-The live Platform pricing page listed 26 credits per Stable Audio 3 request on
-2026-09-03, with one credit listed as $0.01. This is dated evidence, not a
-guarantee. Failed generations are described as uncharged, but an interrupted
-client must not assume a request failed merely because the response was lost.
+Live Platform docs (`https://platform.stability.ai/pricing`,
+`https://platform.stability.ai/llms.txt`, and the v2beta API reference verified
+on 2026-12-03) list 8 credits ($0.08) per Stable Audio 3 request, while earlier
+v2beta references listed 26 credits ($0.26). Preflight defaults retain the
+conservative 26-credit ceiling so budgets never silently underestimate spend;
+verify live account pricing and balance before executing. Failed generations are
+described as uncharged, but an interrupted client must not assume a request
+failed merely because the response was lost.
 
 ## Surface boundary
 
@@ -133,8 +138,10 @@ credit pool instead of silently treating these routes as interchangeable.
 ## First-party sources
 
 - API reference and downloadable OpenAPI:
-  `https://platform.stability.ai/docs/api-reference`
-- Pricing: `https://platform.stability.ai/pricing`
+  `https://docs.stability.ai/api-reference`
+- Pricing: `https://platform.stability.ai/pricing` (`https://docs.stability.ai/pricing`)
+- Official Docs MCP server (optional read-only reference, `$0`, ambient MCP off):
+  `https://docs.stability.ai/mcp` (`https://docs.stability.ai/ai/docs-mcp`)
 - Stable Audio 3 prompt guide:
   `https://stability.ai/guides/stable-audio-3-prompt-guide`
 - Stable Audio web guide: `https://stableaudio.com/docs`

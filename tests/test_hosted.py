@@ -1,18 +1,24 @@
+import io
 import json
 import os
 import tempfile
 import unittest
 import urllib.error
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 from legends_sa3.cli import main
 from legends_sa3.hosted import (
+    CONSERVATIVE_REFERENCE_CREDITS,
+    PUBLISHED_REFERENCE_CREDITS,
     HostedAPIError,
     LargeRequest,
+    extract_billing_headers,
     poll_large_result,
     submit_large,
     write_public_receipt,
+    write_recovery_receipt,
     write_submission_receipt,
 )
 
@@ -469,6 +475,107 @@ class HostedLargeTests(unittest.TestCase):
 
         with self.assertRaises(SystemExit):
             build_parser().parse_args(["doctor", "--json", "--text"])
+
+    def test_preflight_plan_exposes_8_vs_26_credit_discrepancy_and_override(self):
+        request = LargeRequest(operation="text-to-audio", prompt="Warm dub chords, 118 BPM")
+        default_plan = request.public_plan()
+        self.assertEqual(default_plan["reference_credits"], 26)
+        self.assertEqual(default_plan["estimated_credits"], 26)
+        self.assertEqual(default_plan["published_reference_credits"], PUBLISHED_REFERENCE_CREDITS)
+        self.assertEqual(default_plan["conservative_reference_credits"], CONSERVATIVE_REFERENCE_CREDITS)
+        self.assertEqual(default_plan["credit_estimate_range"], {"low": 8, "high": 26})
+        self.assertIn("8 credits", default_plan["cost_warning"])
+        self.assertIn("26 credits", default_plan["cost_warning"])
+
+        override_plan = request.public_plan(credits_per_job=8)
+        self.assertEqual(override_plan["estimated_credits"], 8)
+        self.assertEqual(override_plan["reference_credits"], 26)
+        with self.assertRaisesRegex(ValueError, "greater than zero"):
+            request.public_plan(credits_per_job=0)
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = main(["large", "plan", "--prompt", "Warm dub chords", "--credits-per-job", "8"])
+        self.assertEqual(code, 0)
+        cli_plan = json.loads(buf.getvalue())
+        self.assertEqual(cli_plan["estimated_credits"], 8)
+        self.assertEqual(cli_plan["conservative_reference_credits"], 26)
+
+    def test_billing_headers_extracted_recorded_and_printed_by_cli(self):
+        billed, billing_headers = extract_billing_headers(
+            {
+                "Content-Type": "audio/wav",
+                "X-Credits-Used": "8",
+                "X-Credits-Remaining": "92.5",
+                "X-Request-Id": "req-99",
+            }
+        )
+        self.assertEqual(billed, "8")
+        self.assertEqual(
+            billing_headers,
+            {"x-credits-used": "8", "x-credits-remaining": "92.5"},
+        )
+
+        finished = FakeResponse(
+            200,
+            b"RIFF\x04\x00\x00\x00WAVEdata",
+            {
+                "Content-Type": "audio/wav",
+                "Seed": "7",
+                "Finish-Reason": "SUCCESS",
+                "X-Request-Id": "req-billing",
+                "X-Credits-Used": "8",
+                "X-Credits-Remaining": "92",
+            },
+        )
+        with tempfile.TemporaryDirectory() as temp, patch(
+            "legends_sa3.hosted._open_url", return_value=finished
+        ):
+            out = Path(temp) / "track.wav"
+            result = poll_large_result("gen-bill", "secret", out, output_format="wav")
+            self.assertEqual(result["billed_credits"], "8")
+            self.assertEqual(
+                result["billing_headers"],
+                {"x-credits-used": "8", "x-credits-remaining": "92"},
+            )
+            receipt_path = Path(temp) / "recovery.json"
+            write_recovery_receipt(receipt_path, result)
+            saved = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["billed_credits"], "8")
+
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            os.environ, {"STABILITY_API_KEY": "test"}
+        ), patch("legends_sa3.cli.submit_large", return_value="gen-bill"), patch(
+            "legends_sa3.cli.poll_large_result",
+            return_value={
+                "generation_id": "gen-bill",
+                "output": "track.wav",
+                "output_format": "wav",
+                "bytes": 16,
+                "sha256": "deadbeef",
+                "billed_credits": "8",
+                "billing_headers": {"x-credits-used": "8", "x-credits-remaining": "92"},
+            },
+        ), redirect_stdout(buf):
+            code = main(
+                [
+                    "large",
+                    "generate",
+                    "--prompt",
+                    "test",
+                    "--output",
+                    str(Path(temp) / "track.wav"),
+                    "--confirmed-live-credits",
+                    "8",
+                    "--confirm-paid",
+                ]
+            )
+        self.assertEqual(code, 0)
+        stdout = buf.getvalue()
+        self.assertIn("billed_credits: 8", stdout)
+        self.assertIn("billing_header.x-credits-used: 8", stdout)
+        self.assertIn("billing_header.x-credits-remaining: 92", stdout)
 
 
 if __name__ == "__main__":

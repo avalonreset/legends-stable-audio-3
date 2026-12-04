@@ -2,6 +2,7 @@ include LICENSE
 include NOTICE
 include THIRD_PARTY_NOTICES.md
 include AGENTS.md
+include routes.json
 include .legends-module
 include .legends-router-pin
 recursive-include docs *.md

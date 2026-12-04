@@ -60,10 +60,10 @@ Before touching GPU weights or spending a single hosted API credit, `legends-sa3
 
 | Surface | `legends-sa3` Subcommands | What It Does |
 | :--- | :--- | :--- |
-| **Readiness & Model Access** | `doctor`, `download-model`, `skill` | Offline hardware/FFmpeg/PyTorch/VRAM inspection (`doctor --offline`), revision-pinned Hugging Face download of gated `stable-audio-3-medium` and `t5gemma` weights after user terms acceptance (`download-model`), and portable recipe bundle validation (`skill validate`, `skill install`). |
-| **Prompt & Runtime Planning** | `prompt`, `plan`, `production-plan` | Expand free-form style notes or built-in recipes (`lofi-study`, `trip-hop-trance`) into structured prompts (`prompt`), compute VRAM-aware local batch geometry (`plan`), or plan full-song hosted production sets with credit estimates (`production-plan`). |
-| **Guarded Hosted Large API** | `large plan`, `large generate`, `large result` | Preview hosted `text-to-audio`, `audio-to-audio`, and `inpaint` payloads offline (`large plan`), execute credit-confirmed jobs with atomic pending receipts (`large generate`), and recover interrupted downloads without double-billing (`large result`). |
-| **Local GPU Batches & LoRA Studio** | `generate`, `lora-studio` | Run resumable local Medium GPU batches with sequential seeds and `.safetensors`-verified LoRA/DoRA checkpoints (`generate`), or manage a commit-pinned (`8a96800a...`) Underfit LoRA training checkout and checksum-verified adapter registry (`lora-studio status`, `install`, `import`, `list-adapters`). |
+| **Readiness & Model Access** | `doctor`, `download-model`, `skill` | Offline hardware/FFmpeg/PyTorch/VRAM inspection (`doctor --offline`), revision-pinned Hugging Face download across six allowlisted Stability AI model repositories (`stable-audio-3-medium`, `stable-audio-3-medium-base`, `stable-audio-3-small-music`, `stable-audio-3-small-sfx`, `stable-audio-3-optimized`, `stable-audio-open-small`) with `--list-models` license/size inspection (`download-model`), and portable recipe bundle validation (`skill validate`, `skill install`). |
+| **Prompt & Runtime Planning** | `prompt`, `plan`, `production-plan` | Expand free-form style notes or built-in recipes (`lofi-study`, `trip-hop-trance`) into structured prompts (`prompt`), compute VRAM-aware local batch geometry (`plan`), or plan full-song hosted production sets with conservative and live-published credit estimates (`production-plan`). |
+| **Guarded Hosted Large API** | `large plan`, `large generate`, `large result` | Preview hosted `text-to-audio`, `audio-to-audio`, and `inpaint` payloads offline with explicit credit-discrepancy warnings (`large plan`), execute credit-confirmed jobs with atomic pending receipts and billed-credit header reporting (`large generate`), and recover interrupted downloads without double-billing (`large result`). |
+| **Local GPU Batches & LoRA Studio** | `generate`, `lora-studio` | Run resumable local Medium GPU batches with sequential seeds and `.safetensors`-verified LoRA/DoRA checkpoints (`generate`), or manage a commit-pinned (`3cb098f6...`) Underfit LoRA training checkout and checksum-verified adapter registry (`lora-studio status`, `install`, `import`, `list-adapters`). |
 | **Active-Cue Analysis & Mastering** | `analyze`, `mix`, `arrange` | Scan generated stems in 100 ms decibel windows to detect near-silent heads/tails and active cues (`analyze`), stream sequential 32-bit float crossfades into a continuous 320 kbps MP3 master (`mix`), or render a per-pair cue sheet into unclipped 32-bit float WAV (`arrange`). |
 
 ### 3. SHA-256 stem banking and active-cue loudness mastering (`analyze`, `mix`, and `arrange`)
@@ -94,13 +94,13 @@ legends-sa3 large plan \
   --prompt "TrackType: Music, VocalType: Instrumental, deep dub techno, 118 BPM" \
   --duration 380 --seed 42 --steps 8 --cfg-scale 1 --output-format wav
 
-# 4. Run a credit-confirmed hosted job or recover an existing generation ID
+# 4. Run a credit-confirmed hosted job (verify live price first) or recover an existing ID
 legends-sa3 large generate \
   --operation text-to-audio \
   --prompt "TrackType: Music, VocalType: Instrumental, deep dub techno, 118 BPM" \
   --duration 380 --seed 42 --steps 8 --cfg-scale 1 --output-format wav \
   --output ./output/dub-techno.wav \
-  --confirmed-live-credits 26 --confirm-paid
+  --confirmed-live-credits 8 --confirm-paid
 legends-sa3 large result --generation-id <id> --output ./output/dub-techno.wav
 
 # 5. Analyze stems for quiet intros/tails and render an active-cue MP3 or float WAV master
@@ -120,8 +120,11 @@ legends-sa3 arrange --plan arrangement.json --output ./output/arrangement-float.
 Before running `legends-sa3 download-model`, accept Stability AI's terms for the gated model and bundled T5Gemma conditioner on Hugging Face, then authenticate with `hf auth login`. `legends-stable-audio-3` never bundles, mirrors, or redistributes model weights.
 
 ```sh
+# Inspect all allowlisted Stability AI models, pinned 40-char SHAs, license notes, and sizes
+legends-sa3 download-model --list-models
+
 # Download gated Medium weights after accepting Hugging Face terms (excludes pickle formats)
-legends-sa3 download-model --model medium --output ./models/stable-audio-3-medium
+legends-sa3 download-model --model stable-audio-3-medium --output ./models/stable-audio-3-medium
 
 # Generate a resumable local GPU batch with optional .safetensors LoRA adapter
 legends-sa3 generate \
@@ -165,7 +168,7 @@ Set `STABILITY_API_KEY` in your environment only when submitting or polling host
 <details>
 <summary><strong>Documentation index, verification, and scope boundaries</strong></summary>
 
-- **Guides & references:** [Agent recipe](docs/AGENT-RECIPE.md) · [First run](docs/first-run.md) · [Model access](docs/model-access.md) · [Prompting guide](docs/prompting-guide.md) · [Full-song Large strategy](docs/large-prompting-guide.md) · [Cue-sheet arrangement](docs/arrangement.md) · [Continuous mix workflow](docs/music-factory.md) · [LoRA adapters](docs/lora-adapters.md) · [LoRA Studio](docs/lora-studio.md) · [VRAM guide](docs/vram-guide.md) · [Hosted surfaces and receipts](docs/hosted-surfaces-and-receipts.md) · [Large REST reference](src/legends_sa3/_bundled_skill/legends-stable-audio-3/references/large-api.md) · [Platform support](docs/platform-support.md) · [Agent compatibility](docs/agent-compatibility.md) · [Commercial use and license notes](docs/commercial-use-and-license.md) · [Apache-2.0 source license record](docs/source-license-decision.md) · [Dependency policy](docs/dependency-policy.md) · [Troubleshooting](docs/troubleshooting.md) · [Release checklist](docs/release-checklist.md)
+- **Guides & references:** [Agent recipe](docs/AGENT-RECIPE.md) · [Route catalog](routes.json) · [First run](docs/first-run.md) · [Model access](docs/model-access.md) · [Prompting guide](docs/prompting-guide.md) · [Full-song Large strategy](docs/large-prompting-guide.md) · [Cue-sheet arrangement](docs/arrangement.md) · [Continuous mix workflow](docs/music-factory.md) · [LoRA adapters](docs/lora-adapters.md) · [LoRA Studio](docs/lora-studio.md) · [VRAM guide](docs/vram-guide.md) · [Hosted surfaces and receipts](docs/hosted-surfaces-and-receipts.md) · [Large REST reference](src/legends_sa3/_bundled_skill/legends-stable-audio-3/references/large-api.md) · [Platform support](docs/platform-support.md) · [Agent compatibility](docs/agent-compatibility.md) · [Commercial use and license notes](docs/commercial-use-and-license.md) · [Apache-2.0 source license record](docs/source-license-decision.md) · [Dependency policy](docs/dependency-policy.md) · [Troubleshooting](docs/troubleshooting.md) · [Release checklist](docs/release-checklist.md)
 - **Scope boundaries:** `legends-stable-audio-3` is not a lyric-to-vocal pop song generator (Stable Audio models do not reliably synthesize intelligible sung lyrics; `--allow-vocals` only permits vocal-like ambient textures). It does not bypass Hugging Face gated model terms, and its Apache-2.0 source license covers project-owned code and documentation only (not third-party model weights, datasets, adapters, hosted services, or generated media).
 
 ```sh

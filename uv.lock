@@ -467,7 +467,7 @@ wheels = [
 
 [[package]]
 name = "legends-stable-audio-3"
-version = "0.1.8"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -497,8 +497,8 @@ release = [
 
 [package.metadata]
 requires-dist = [
-    { name = "huggingface-hub", marker = "extra == 'download'", specifier = ">=0.23,<2" },
-    { name = "huggingface-hub", marker = "extra == 'generate'", specifier = ">=0.23,<2" },
+    { name = "huggingface-hub", marker = "extra == 'download'", specifier = ">=0.23,<3" },
+    { name = "huggingface-hub", marker = "extra == 'generate'", specifier = ">=0.23,<3" },
     { name = "numpy", specifier = ">=1.24,<3" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8,<10" },
     { name = "torch", marker = "extra == 'generate'", specifier = ">=2.4,<3" },

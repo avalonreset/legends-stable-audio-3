@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.8"
+VERSION = "0.2.0"
 FORBIDDEN_RELEASE_SUFFIXES = {
     ".bin",
     ".ckpt",
@@ -72,6 +72,7 @@ REQUIRED_FILES = (
     "THIRD_PARTY_NOTICES.md",
     "CITATION.cff",
     "SUPPORT.md",
+    "routes.json",
     "assets/PROVENANCE.md",
     "docs/AGENT-RECIPE.md",
     "docs/platform-support.md",
@@ -131,6 +132,7 @@ def validate_tree(root: Path = ROOT) -> list[str]:
         "src/legends_sa3/__init__.py": f'__version__ = "{VERSION}"',
         "CITATION.cff": f'version: "{VERSION}"',
         "CHANGELOG.md": f"## {VERSION}",
+        "routes.json": f'"version": "{VERSION}"',
     }
     for relative, marker in version_surfaces.items():
         path = root / relative

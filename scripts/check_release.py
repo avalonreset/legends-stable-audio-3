@@ -27,6 +27,7 @@ REQUIRED_FILES = [
     "CITATION.cff",
     "AGENTS.md",
     "MANIFEST.in",
+    "routes.json",
     "docs/AGENT-RECIPE.md",
     ".legends-module",
     ".legends-router-pin",
@@ -135,6 +136,7 @@ def check(root: Path = ROOT) -> list[str]:
     init_py = (root / "src/legends_sa3/__init__.py").read_text(encoding="utf-8")
     citation = (root / "CITATION.cff").read_text(encoding="utf-8")
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    routes_data = json.loads((root / "routes.json").read_text(encoding="utf-8"))
 
     m_py = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.M)
     m_init = re.search(r'^__version__\s*=\s*"([^"]+)"', init_py, re.M)
@@ -146,6 +148,7 @@ def check(root: Path = ROOT) -> list[str]:
         "__init__.py": m_init.group(1) if m_init else None,
         "CITATION.cff": m_cit.group(1).strip() if m_cit else None,
         "CHANGELOG.md": m_chg.group(1) if m_chg else None,
+        "routes.json": routes_data.get("version"),
     }
     if len(set(versions.values())) != 1 or None in versions.values():
         issues.append(f"Version mismatch across files: {versions}")

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "legends-stable-audio-3"
-version = "0.1.8"
+version = "0.2.0"
 description = "Agentic Stable Audio 3 operator for model access, prompting, generation, VRAM planning, and crossfaded mixes"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -34,8 +34,8 @@ Changelog = "https://github.com/avalonreset/legends-stable-audio-3/blob/main/CHA
 Releases = "https://github.com/avalonreset/legends-stable-audio-3/releases"
 
 [project.optional-dependencies]
-download = ["huggingface_hub>=0.23,<2"]
-generate = ["torch>=2.4,<3", "torchaudio>=2.4,<3", "huggingface_hub>=0.23,<2"]
+download = ["huggingface_hub>=0.23,<3"]
+generate = ["torch>=2.4,<3", "torchaudio>=2.4,<3", "huggingface_hub>=0.23,<3"]
 dev = ["pytest>=8,<10"]
 
 [dependency-groups]

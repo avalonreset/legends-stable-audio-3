@@ -70,7 +70,7 @@ git diff --check
 ## Underfit and dependency checks
 
 - Confirm Underfit remains pinned to
-  `8a96800a58c0e8b82327fc04ac31c473ed900b73` and verify origin, exact commit,
+  `3cb098f6b402940a09bf950c934d8b2a1e250f9f` and verify origin, exact commit,
   required files, and license hash before any script runs.
 - Re-review the pinned Underfit installer effects before release. Its opt-in
   setup may bootstrap tools, install dependencies, clone runtime code, and

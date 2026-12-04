@@ -19,6 +19,17 @@ from typing import Callable
 API_BASE = "https://api.stability.ai/v2beta/audio"
 MODEL = "stable-audio-3"
 REFERENCE_CREDITS = 26
+CONSERVATIVE_REFERENCE_CREDITS = REFERENCE_CREDITS
+PUBLISHED_REFERENCE_CREDITS = 8
+PRICING_VERIFIED_DATE = "2026-12-03"
+CREDIT_DISCREPANCY_WARNING = (
+    "Stability AI live pricing (platform.stability.ai/pricing, llms.txt, and v2beta API "
+    f"reference verified {PRICING_VERIFIED_DATE}) lists {PUBLISHED_REFERENCE_CREDITS} credits "
+    "($0.08) per Stable Audio 3 generation, while earlier v2beta references listed "
+    f"{CONSERVATIVE_REFERENCE_CREDITS} credits ($0.26). Preflight estimators default to the "
+    f"conservative {CONSERVATIVE_REFERENCE_CREDITS}-credit ceiling so budgets never silently "
+    "underestimate spend; verify live pricing, account balance, and credit pool before executing."
+)
 OPERATIONS = ("text-to-audio", "audio-to-audio", "inpaint")
 GENERATION_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 RETRYABLE_RESULT_STATUS = {429, 500, 502, 503, 504}
@@ -26,6 +37,21 @@ MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_JSON_RESPONSE_BYTES = 1 * 1024 * 1024
 MAX_AUDIO_RESPONSE_BYTES = 250 * 1024 * 1024
 _MACOS_SYSTEM_SYMLINKS = {Path("/var"), Path("/tmp"), Path("/etc")}
+_BILLING_HEADER_RE = re.compile(
+    r"^(?:x-)?(?:stability-)?(?:billed-|used-|remaining-|cost-)?credits?(?:-[a-z0-9-]+)?$"
+)
+_PRIMARY_BILLED_CREDIT_HEADERS = (
+    "x-credits-used",
+    "x-credits-billed",
+    "credits-used",
+    "credits-billed",
+    "x-billed-credits",
+    "billed-credits",
+    "x-stability-credits-used",
+    "stability-credits-used",
+    "x-cost-credits",
+    "content-cost",
+)
 
 
 class HostedAPIError(RuntimeError):
@@ -172,8 +198,15 @@ class LargeRequest:
             fields["mask_end"] = str(self.duration if self.mask_end is None else self.mask_end)
         return fields
 
-    def public_plan(self) -> dict[str, object]:
+    def public_plan(self, *, credits_per_job: float | None = None) -> dict[str, object]:
         fields = self.form_fields()
+        if credits_per_job is None:
+            estimated_credits: int | float = REFERENCE_CREDITS
+        else:
+            numeric = _finite_real("credits_per_job", credits_per_job)
+            if numeric <= 0:
+                raise ValueError("credits_per_job must be greater than zero")
+            estimated_credits = int(numeric) if numeric.is_integer() else numeric
         return {
             "surface": "large-rest",
             "operation": self.operation,
@@ -183,7 +216,15 @@ class LargeRequest:
             "audio_file": self.audio.name if self.audio else None,
             "response": "202 generation id; poll /v2beta/audio/results/{id}",
             "reference_credits": REFERENCE_CREDITS,
-            "cost_warning": "Verify live pricing, balance, and credit pool before executing.",
+            "estimated_credits": estimated_credits,
+            "published_reference_credits": PUBLISHED_REFERENCE_CREDITS,
+            "conservative_reference_credits": CONSERVATIVE_REFERENCE_CREDITS,
+            "credit_estimate_range": {
+                "low": PUBLISHED_REFERENCE_CREDITS,
+                "high": CONSERVATIVE_REFERENCE_CREDITS,
+            },
+            "pricing_verified_date": PRICING_VERIFIED_DATE,
+            "cost_warning": CREDIT_DISCREPANCY_WARNING,
         }
 
 
@@ -224,6 +265,44 @@ def _network_error(error: BaseException, *, submission: bool) -> HostedAPIError:
     else:
         guidance = "The paid job can be polled again with its existing generation id."
     return HostedAPIError(f"Stability API network error: {error}. {guidance}")
+
+
+def _header_get_ci(headers: object, name: str) -> str | None:
+    if headers is None:
+        return None
+    target = name.lower()
+    items = headers.items() if hasattr(headers, "items") else ()
+    for key, value in items:
+        if str(key).lower() == target:
+            return str(value)
+    return None
+
+
+def extract_billing_headers(headers: object) -> tuple[str | None, dict[str, str]]:
+    """Extract billed-credit and balance headers case-insensitively when returned by the API."""
+    if headers is None or not hasattr(headers, "items"):
+        return None, {}
+    billing_headers: dict[str, str] = {}
+    for key, value in headers.items():
+        lowered = str(key).strip().lower()
+        if lowered == "content-cost" or _BILLING_HEADER_RE.fullmatch(lowered):
+            cleaned = str(value).strip()
+            if cleaned:
+                billing_headers[lowered] = cleaned
+    billed_credits: str | None = None
+    for candidate in _PRIMARY_BILLED_CREDIT_HEADERS:
+        if candidate in billing_headers:
+            billed_credits = billing_headers[candidate]
+            break
+    if billed_credits is None and billing_headers:
+        non_balance = [
+            value
+            for key, value in billing_headers.items()
+            if "remaining" not in key and "balance" not in key
+        ]
+        if len(non_balance) == 1:
+            billed_credits = non_balance[0]
+    return billed_credits, billing_headers
 
 
 def _safe_generation_id(generation_id: str) -> str:
@@ -382,7 +461,7 @@ def poll_large_result(
             continue
         if status != 200:
             raise HostedAPIError(f"Unexpected result status {status}: {payload[:1000]!r}")
-        content_type = headers.get("Content-Type", "")
+        content_type = _header_get_ci(headers, "Content-Type") or ""
         payload_error = _audio_payload_error(payload, content_type, output_format)
         if payload_error:
             raise HostedAPIError(f"Stable Audio result validation failed: {payload_error}")
@@ -400,6 +479,7 @@ def poll_large_result(
             os.replace(temporary, output)
         finally:
             temporary.unlink(missing_ok=True)
+        billed_credits, billing_headers = extract_billing_headers(headers)
         return {
             "generation_id": generation_id,
             "result_endpoint": endpoint,
@@ -407,9 +487,11 @@ def poll_large_result(
             "output_format": output_format,
             "bytes": len(payload),
             "sha256": hashlib.sha256(payload).hexdigest(),
-            "seed": headers.get("seed"),
-            "finish_reason": headers.get("finish-reason"),
-            "request_id": headers.get("x-request-id"),
+            "seed": _header_get_ci(headers, "seed"),
+            "finish_reason": _header_get_ci(headers, "finish-reason"),
+            "request_id": _header_get_ci(headers, "x-request-id"),
+            "billed_credits": billed_credits,
+            "billing_headers": billing_headers,
             "completed_at": datetime.now(timezone.utc).isoformat(),
         }
 
@@ -424,8 +506,10 @@ def write_public_receipt(
 ) -> Path:
     if confirmed_live_credits <= 0:
         raise ValueError("confirmed_live_credits must be greater than zero")
-    receipt = request.public_plan()
+    receipt = request.public_plan(credits_per_job=confirmed_live_credits)
     receipt["confirmed_live_credits"] = confirmed_live_credits
+    if result.get("billed_credits") is not None:
+        receipt["billed_credits"] = result["billed_credits"]
     public_result = dict(result)
     if "output" in public_result:
         public_result["output"] = Path(str(public_result["output"])).name
@@ -444,7 +528,7 @@ def write_submission_receipt(
 ) -> Path:
     if confirmed_live_credits <= 0:
         raise ValueError("confirmed_live_credits must be greater than zero")
-    receipt = request.public_plan()
+    receipt = request.public_plan(credits_per_job=confirmed_live_credits)
     receipt["confirmed_live_credits"] = confirmed_live_credits
     receipt["status"] = "submitted"
     receipt["generation_id"] = _safe_generation_id(generation_id)
@@ -469,6 +553,8 @@ def write_recovery_receipt(
         "result": public_result,
         "claim_boundary": "Recovered an existing generation; no new paid submission was made.",
     }
+    if result.get("billed_credits") is not None:
+        receipt["billed_credits"] = result["billed_credits"]
     return _write_receipt(path, receipt, overwrite=overwrite)
 
 

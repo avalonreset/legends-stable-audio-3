@@ -8,7 +8,7 @@ Source: `https://github.com/dada-bots/underfit`
 
 License: MIT
 
-Reviewed revision: `8a96800a58c0e8b82327fc04ac31c473ed900b73`
+Reviewed revision: `3cb098f6b402940a09bf950c934d8b2a1e250f9f`
 
 Verified license SHA-256:
 `073a815ba79b8f629ef29f6a0699c14233fe18ae40daea8245941bb410bc8a09`

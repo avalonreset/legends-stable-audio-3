@@ -14,6 +14,7 @@ from legends_sa3.lora_studio import (
     list_imported_adapters,
     normalize_git_url,
     slugify_adapter_name,
+    underfit_status,
     verify_underfit_checkout,
 )
 
@@ -145,6 +146,20 @@ class LoraStudioTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 import_adapter(source=source, adapters_dir=Path(temp) / "adapters")
+
+    def test_underfit_pin_targets_audited_3cb098f_commit_and_mit_hash(self):
+        self.assertEqual(UNDERFIT_COMMIT, "3cb098f6b402940a09bf950c934d8b2a1e250f9f")
+        self.assertEqual(
+            UNDERFIT_LICENSE_SHA256,
+            "073a815ba79b8f629ef29f6a0699c14233fe18ae40daea8245941bb410bc8a09",
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            status = underfit_status(
+                root=Path(temp) / "missing-underfit",
+                adapters_dir=Path(temp) / "adapters",
+            )
+            self.assertEqual(status["underfit_expected_commit"], UNDERFIT_COMMIT)
+            self.assertFalse(status["underfit_installed"])
 
 
 if __name__ == "__main__":

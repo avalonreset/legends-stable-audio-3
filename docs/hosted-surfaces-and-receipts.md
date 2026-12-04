@@ -39,10 +39,20 @@ Before any paid API or web-studio action:
 4. state the expected call count and maximum expected cost;
 5. obtain the user's authorization for that scoped run.
 
-The Stability Platform reference listed `26` credits for a successful Stable
-Audio 3 request when this guide was refreshed on 2026-09-02. Treat that number
-as a dated observation, not a promise: verify the live API reference and the
-correct credit pool immediately before spending.
+Live Stability AI documentation (`https://platform.stability.ai/pricing`,
+`https://platform.stability.ai/llms.txt`, and the v2beta API reference checked
+on `2026-12-03`) lists `8` credits (`$0.08`) per successful Stable Audio 3
+request, down from the earlier `26` credits (`$0.26`) observed on `2026-09-02`
+and in cached v2beta snapshots. Because preflight budgets must never silently
+underestimate spend, `legends-sa3 large plan` and `production-plan` keep `26`
+credits as the conservative ceiling default while also showing the published `8`
+credit figure and supporting `--credits-per-job` overrides. Verify the live
+API reference, your account balance, and the active credit pool immediately
+before spending. When the live API returns credit or billing headers,
+`legends-sa3 large generate` and `large result` print them and store them in the
+receipt. For optional, read-only agent lookups of live Stability AI API docs
+(`$0`, ambient MCP off), Stability AI also hosts a public Docs MCP server at
+`https://docs.stability.ai/mcp` (`https://docs.stability.ai/ai/docs-mcp`).
 
 Never record an API key. After a successful hosted result, download promptly,
 verify the audio, compute SHA-256, and retain the local source with its receipt.
