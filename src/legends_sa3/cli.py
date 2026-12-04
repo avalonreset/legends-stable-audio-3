@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -286,6 +287,7 @@ def _collect_safe_tracks(
     max_tracks: int = 500,
 ) -> list[Path]:
     reject_symlink_path(input_dir, "input_dir")
+    input_dir = input_dir.expanduser()
     if not input_dir.is_dir():
         raise ValueError(f"input_dir is not a directory: {input_dir}")
     if (
@@ -327,14 +329,15 @@ def cmd_mix(args: argparse.Namespace) -> int:
         raise SystemExit(str(error)) from error
     if not tracks:
         raise SystemExit(f"No tracks found in {input_dir} using pattern {args.pattern}")
-    output = Path(args.output)
-    manifest_target = output.with_suffix(output.suffix + ".manifest.json")
+    raw_output = Path(args.output)
+    output = raw_output.expanduser()
+    manifest_target = raw_output.with_suffix(raw_output.suffix + ".manifest.json")
     try:
-        reject_symlink_path(output, "output")
+        reject_symlink_path(raw_output, "output")
         reject_symlink_path(manifest_target, "manifest")
         manifest = mix_tracks(
             tracks,
-            output,
+            raw_output,
             crossfade_seconds=args.crossfade,
             sample_rate=args.sample_rate,
             bitrate=args.bitrate,
@@ -366,11 +369,12 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     if not tracks:
         raise SystemExit(f"No tracks found in {input_dir} using pattern {args.pattern}")
     if args.json_output:
-        output = Path(args.json_output)
+        raw_output = Path(args.json_output)
         try:
-            reject_symlink_path(output, "json_output")
+            reject_symlink_path(raw_output, "json_output")
         except ValueError as error:
             raise SystemExit(str(error)) from error
+        output = raw_output.expanduser()
         if output.exists() and not overwrite:
             raise SystemExit(
                 f"Refusing to overwrite existing json_output without --overwrite: {output}"
@@ -412,17 +416,17 @@ def cmd_analyze(args: argparse.Namespace) -> int:
             print(f"      - {warning}", flush=True)
 
     if args.json_output:
-        output = Path(args.json_output)
+        raw_output = Path(args.json_output)
         try:
-            write_json_atomic(
-                output,
+            written = write_json_atomic(
+                raw_output,
                 {"tracks": rows},
                 overwrite=overwrite,
                 label="json_output",
             )
         except (FileExistsError, ValueError, OSError) as error:
             raise SystemExit(str(error)) from error
-        print(f"json_output: {output}")
+        print(f"json_output: {written}")
 
     warnings = sum(1 for row in rows if row["warnings"])
     print(f"tracks: {len(rows)}")
@@ -431,10 +435,10 @@ def cmd_analyze(args: argparse.Namespace) -> int:
 
 
 def cmd_generate(args: argparse.Namespace) -> int:
-    output = Path(args.output)
+    raw_output = Path(args.output)
     overwrite = bool(getattr(args, "overwrite", False))
     try:
-        reject_symlink_path(output, "output")
+        reject_symlink_path(raw_output, "output")
         reject_symlink_path(Path(args.model_dir), "model_dir")
         if args.stable_audio_repo:
             reject_symlink_path(Path(args.stable_audio_repo), "stable_audio_repo")
@@ -442,6 +446,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
             reject_symlink_path(Path(lora_path), "lora_ckpt_path")
     except ValueError as error:
         raise SystemExit(str(error)) from error
+    output = raw_output.expanduser()
     track_seconds = args.track_seconds
     if track_seconds == "auto":
         track_seconds = recommend_track_seconds(args.vram_gb)
@@ -766,7 +771,13 @@ def cmd_lora_studio_install(args: argparse.Namespace) -> int:
             root=Path(args.root),
             update=args.update,
         )
-    except (FileExistsError, FileNotFoundError, RuntimeError, ValueError) as error:
+    except (
+        FileExistsError,
+        FileNotFoundError,
+        RuntimeError,
+        subprocess.CalledProcessError,
+        ValueError,
+    ) as error:
         raise SystemExit(str(error)) from error
     print(f"underfit_root: {root}")
     print(f"underfit_origin: {UNDERFIT_REPO_URL}")
@@ -775,7 +786,12 @@ def cmd_lora_studio_install(args: argparse.Namespace) -> int:
     if args.run_underfit_install:
         try:
             run_underfit_install(root=root, backend=args.backend, no_setup=not args.with_setup)
-        except (FileNotFoundError, RuntimeError, ValueError) as error:
+        except (
+            FileNotFoundError,
+            RuntimeError,
+            subprocess.CalledProcessError,
+            ValueError,
+        ) as error:
             raise SystemExit(str(error)) from error
         print("underfit_install: complete")
     else:
@@ -803,7 +819,12 @@ def cmd_lora_studio_start(args: argparse.Namespace) -> int:
             state_dir=Path(args.state_dir) if args.state_dir else None,
             models_dir=Path(args.models_dir) if args.models_dir else None,
         )
-    except (FileNotFoundError, RuntimeError, ValueError) as error:
+    except (
+        FileNotFoundError,
+        RuntimeError,
+        subprocess.CalledProcessError,
+        ValueError,
+    ) as error:
         raise SystemExit(str(error)) from error
     return 0
 
@@ -890,11 +911,12 @@ def cmd_arrange(args: argparse.Namespace) -> int:
     try:
         reject_symlink_path(raw_plan, "arrangement plan")
         reject_symlink_path(raw_output, "arrangement output")
-        if not raw_plan.is_file():
+        expanded_plan = raw_plan.expanduser()
+        if not expanded_plan.is_file():
             raise FileNotFoundError(f"Arrangement plan not found: {raw_plan}")
-        if raw_plan.stat().st_size > 1_048_576:
+        if expanded_plan.stat().st_size > 1_048_576:
             raise ValueError("Arrangement plan exceeds 1 MiB safety limit")
-        plan_path = raw_plan.resolve()
+        plan_path = expanded_plan.resolve()
         document = json.loads(plan_path.read_text(encoding="utf-8"))
         receipt = render_arrangement(
             document,

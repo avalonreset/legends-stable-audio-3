@@ -231,6 +231,23 @@ def clone_or_update_underfit(
             ],
             check=True,
         )
+        index_path = git_dir / "index"
+        if _is_symlink_or_junction(index_path):
+            raise ValueError(f"Refusing symlinked or junctioned Underfit git index: {index_path}")
+        index_path.unlink(missing_ok=True)
+        subprocess.run(
+            [
+                git,
+                "-C",
+                str(root),
+                "-c",
+                "core.autocrlf=false",
+                "reset",
+                "--hard",
+                "HEAD",
+            ],
+            check=True,
+        )
         verify_underfit_checkout(root, allow_crlf=False)
     elif root.exists() and any(root.iterdir()):
         raise FileExistsError(f"Underfit root exists and is not an empty git checkout: {root}")
@@ -325,6 +342,16 @@ def _check_required_underfit_paths(root: Path) -> None:
         )
 
 
+def _verify_underfit_scripts_lf(root: Path) -> None:
+    for script in ("install.sh", "run.sh"):
+        script_path = root / script
+        if b"\r" in script_path.read_bytes():
+            raise RuntimeError(
+                f"Underfit {script} has CRLF line endings on disk; "
+                "re-run `legends-sa3 lora-studio install --update` to normalize to pure LF."
+            )
+
+
 def verify_underfit_checkout(root: Path, *, allow_crlf: bool = True) -> None:
     reject_symlink_path(root, "Underfit root directory")
     root = root.expanduser()
@@ -346,6 +373,8 @@ def verify_underfit_checkout(root: Path, *, allow_crlf: bool = True) -> None:
     _check_required_underfit_paths(root)
     _verify_underfit_license(root, allow_crlf=allow_crlf)
     _verify_underfit_worktree(root, allow_crlf=allow_crlf)
+    if not allow_crlf:
+        _verify_underfit_scripts_lf(root)
 
 
 def run_underfit_install(*, root: Path, backend: str | None = "sa3", no_setup: bool = False) -> None:
@@ -536,7 +565,10 @@ def underfit_status(*, root: Path = DEFAULT_STUDIO_DIR, adapters_dir: Path = DEF
         installed = git_dir.exists()
         if installed:
             origin = git_text(root, "remote", "get-url", "origin")
-            commit = git_text(root, "rev-parse", "HEAD")
+            if _git_has_head(root, ensure_git_available()):
+                commit = git_text(root, "rev-parse", "HEAD")
+            else:
+                commit = "unborn"
             verify_underfit_checkout(root)
             verified = True
             verification_error = ""

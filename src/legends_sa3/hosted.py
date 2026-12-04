@@ -115,21 +115,27 @@ def _check_symlink_or_junction_chain(candidate: Path, *, original: Path, label: 
         current = current.parent
 
 
-def reject_symlink_path(path: Path, label: str = "path") -> None:
-    """Refuse symlinked or junctioned files and non-system parent directories before resolving."""
-    expanded = path.expanduser()
-    if expanded.is_absolute():
-        anchored = expanded
-    elif expanded.drive:
-        _check_symlink_or_junction_chain(expanded, original=path, label=label)
-        anchored = Path(os.path.abspath(expanded))
+def _check_anchored_chain(candidate: Path, *, original: Path, label: str) -> None:
+    if candidate.is_absolute():
+        anchored = candidate
+    elif candidate.drive:
+        _check_symlink_or_junction_chain(candidate, original=original, label=label)
+        anchored = Path(os.path.abspath(candidate))
     else:
-        anchored = Path(os.getcwd()) / expanded
-    _check_symlink_or_junction_chain(anchored, original=path, label=label)
+        anchored = Path(os.getcwd()) / candidate
+    _check_symlink_or_junction_chain(anchored, original=original, label=label)
     if ".." in anchored.parts:
         normalized = Path(os.path.normpath(anchored))
         if normalized != anchored:
-            _check_symlink_or_junction_chain(normalized, original=path, label=label)
+            _check_symlink_or_junction_chain(normalized, original=original, label=label)
+
+
+def reject_symlink_path(path: Path, label: str = "path") -> None:
+    """Refuse symlinked or junctioned files and non-system parent directories before resolving."""
+    expanded = path.expanduser()
+    if expanded != path:
+        _check_anchored_chain(Path(os.getcwd()) / path, original=path, label=label)
+    _check_anchored_chain(expanded, original=path, label=label)
 
 
 def _safe_multipart_filename(name: str) -> str:
@@ -217,11 +223,12 @@ class LargeRequest:
         if self.audio is None:
             raise ValueError(f"{self.operation} requires --audio")
         reject_symlink_path(self.audio, "audio input")
-        if not self.audio.is_file():
+        audio_path = self.audio.expanduser()
+        if not audio_path.is_file():
             raise ValueError(f"audio file does not exist: {self.audio}")
-        if self.audio.suffix.lower() not in {".mp3", ".wav"}:
+        if audio_path.suffix.lower() not in {".mp3", ".wav"}:
             raise ValueError("audio must be an mp3 or wav file")
-        if self.audio.stat().st_size > MAX_UPLOAD_BYTES:
+        if audio_path.stat().st_size > MAX_UPLOAD_BYTES:
             raise ValueError("audio must not exceed 100 MiB")
         if self.operation == "audio-to-audio":
             strength = _finite_real("strength", self.strength)
@@ -296,14 +303,15 @@ def _encode_multipart(request: LargeRequest) -> tuple[bytes, str]:
         body.extend(b"\r\n")
     if request.audio:
         reject_symlink_path(request.audio, "audio input")
-        safe_name = _safe_multipart_filename(request.audio.name)
+        audio_path = request.audio.expanduser()
+        safe_name = _safe_multipart_filename(audio_path.name)
         mime = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
         body.extend(f"--{boundary}\r\n".encode())
         body.extend(
             f'Content-Disposition: form-data; name="audio"; filename="{safe_name}"\r\n'.encode()
         )
         body.extend(f"Content-Type: {mime}\r\n\r\n".encode())
-        body.extend(request.audio.read_bytes())
+        body.extend(audio_path.read_bytes())
         body.extend(b"\r\n")
     body.extend(f"--{boundary}--\r\n".encode())
     return bytes(body), f"multipart/form-data; boundary={boundary}"

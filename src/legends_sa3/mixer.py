@@ -47,7 +47,7 @@ def decode_audio(
     max_pcm_bytes: int = MAX_PCM_BYTES,
 ) -> np.ndarray:
     reject_symlink_path(path, "audio file")
-    resolved = path.resolve()
+    resolved = path.expanduser().resolve()
     ffmpeg = require_executable("ffmpeg")
     args = [
         ffmpeg,
@@ -82,6 +82,7 @@ def start_encoder(output_path: Path, sample_rate: int, channels: int, bitrate: s
     if not BITRATE_RE.fullmatch(bitrate):
         raise ValueError(f"Invalid audio bitrate: {bitrate!r}")
     reject_symlink_path(output_path, "encoder output path")
+    output_path = output_path.expanduser()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg = require_executable("ffmpeg")
     args = [
@@ -275,16 +276,23 @@ def mix_tracks(
         raise ValueError(f"mix_policy must be one of {', '.join(MIX_POLICIES)}")
     if quality_gate not in QUALITY_GATES:
         raise ValueError(f"quality_gate must be one of {', '.join(QUALITY_GATES)}")
-    reject_symlink_path(output_path, "mix output path")
-    if manifest_path is not None:
-        reject_symlink_path(manifest_path, "mix manifest path")
+    raw_output_path = output_path
+    raw_manifest_path = manifest_path
+    reject_symlink_path(raw_output_path, "mix output path")
+    output_path = raw_output_path.expanduser()
+    if raw_manifest_path is not None:
+        reject_symlink_path(raw_manifest_path, "mix manifest path")
+        manifest_path = raw_manifest_path.expanduser()
     if not overwrite:
         if output_path.exists():
             raise FileExistsError(f"Refusing to overwrite existing mix output without --overwrite: {output_path}")
         if manifest_path is not None and manifest_path.exists():
             raise FileExistsError(f"Refusing to overwrite existing mix manifest without --overwrite: {manifest_path}")
+    expanded_tracks: list[Path] = []
     for track in track_paths:
         reject_symlink_path(track, "input track")
+        expanded_tracks.append(track.expanduser())
+    track_paths = expanded_tracks
 
     crossfade_samples = int(round(sample_rate * crossfade_seconds))
     if crossfade_samples < 0:
@@ -391,12 +399,15 @@ def mix_tracks(
         if rc != 0:
             raise RuntimeError(f"ffmpeg encoder failed with exit code {rc}")
 
+        reject_symlink_path(raw_output_path, "mix output path")
         reject_symlink_path(output_path, "mix output path")
         if output_path.exists() and not overwrite:
             raise FileExistsError(
                 f"Refusing to overwrite output created concurrently without --overwrite: {output_path}"
             )
         if manifest_path is not None:
+            if raw_manifest_path is not None:
+                reject_symlink_path(raw_manifest_path, "mix manifest path")
             reject_symlink_path(manifest_path, "mix manifest path")
             if manifest_path.exists() and not overwrite:
                 raise FileExistsError(

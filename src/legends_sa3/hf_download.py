@@ -286,6 +286,7 @@ def download_model(model: str, output: Path, *, revision: str | None = None) -> 
     resolved_revision = _validate_commit_sha(spec.revision if revision is None else revision)
 
     reject_symlink_path(output, "model output directory")
+    output = output.expanduser()
     if output.exists():
         _reject_downloaded_symlinks(output)
     output.mkdir(parents=True, exist_ok=True)

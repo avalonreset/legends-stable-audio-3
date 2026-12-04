@@ -782,6 +782,153 @@ class HostedLargeTests(unittest.TestCase):
             self.assertFalse(output.exists())
             self.assertEqual(list(root.glob("*.tmp")), [])
 
+    def test_reject_symlink_path_validates_literal_cwd_tilde_and_expanded_home(self):
+        from legends_sa3.hf_download import download_model
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cwd_dir = root / "untrusted-cwd"
+            cwd_dir.mkdir()
+            fake_home = root / "fake-home"
+            fake_home.mkdir()
+
+            previous_cwd = os.getcwd()
+            try:
+                os.chdir(cwd_dir)
+                cwd_tilde = cwd_dir.resolve() / "~"
+                with patch.dict(
+                    os.environ, {"HOME": str(fake_home), "USERPROFILE": str(fake_home)}
+                ):
+                    # Mocked symlink/junction at ./~ in CWD must be caught even though ~ expands to fake_home.
+                    with patch(
+                        "legends_sa3.hosted._is_symlink_or_junction",
+                        side_effect=lambda p: Path(p).resolve() == cwd_tilde or Path(p).name == "~",
+                    ):
+                        with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                            reject_symlink_path(Path("~/models"), "model output directory")
+
+                    # Expanded target in home is also validated.
+                    expanded_models = fake_home / "models"
+                    with patch(
+                        "legends_sa3.hosted._is_symlink_or_junction",
+                        side_effect=lambda p: Path(p) == expanded_models,
+                    ):
+                        with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                            reject_symlink_path(Path("~/models"), "model output directory")
+
+                    # Consistent .expanduser() in download_model writes to fake_home, not ./~/...
+                    captured_dirs = []
+
+                    def fake_dl(**kwargs):
+                        dest = Path(kwargs["local_dir"])
+                        captured_dirs.append(dest)
+                        (dest / "tokenizer.model").write_bytes(b"tok")
+
+                    fake_hub = types.SimpleNamespace(snapshot_download=fake_dl)
+                    with patch.dict(sys.modules, {"huggingface_hub": fake_hub}):
+                        out = download_model("optimized", Path("~/models-out"))
+                    self.assertEqual(out.resolve(), (fake_home / "models-out").resolve())
+                    self.assertEqual(captured_dirs[0].resolve(), (fake_home / "models-out").resolve())
+                    self.assertFalse((cwd_dir / "~").exists())
+
+                    # cmd_analyze pre-check also uses .expanduser() so existing ~/report.json is caught before decode.
+                    tracks_dir = root / "tracks"
+                    tracks_dir.mkdir()
+                    wav_path = tracks_dir / "001.wav"
+                    with wave.open(str(wav_path), "wb") as wav:
+                        wav.setnchannels(2)
+                        wav.setsampwidth(2)
+                        wav.setframerate(8000)
+                        wav.writeframes(b"\x00\x01" * 1600)
+                    existing_report = fake_home / "report.json"
+                    existing_report.write_text('{"keep": true}\n', encoding="utf-8")
+                    with patch("legends_sa3.cli.decode_audio") as decode_mock:
+                        with self.assertRaisesRegex(SystemExit, "--overwrite"):
+                            main(
+                                [
+                                    "analyze",
+                                    "--input-dir",
+                                    str(tracks_dir),
+                                    "--pattern",
+                                    "*.wav",
+                                    "--json-output",
+                                    "~/report.json",
+                                ]
+                            )
+                    decode_mock.assert_not_called()
+            finally:
+                os.chdir(previous_cwd)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows NTFS CWD tilde junction test")
+    def test_windows_cwd_tilde_junction_rejected_by_guard_and_callers(self):
+        import _winapi
+
+        from legends_sa3.hf_download import download_model
+        from legends_sa3.mixer import mix_tracks
+        from legends_sa3.production import render_arrangement
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            victim = root / "victim"
+            victim.mkdir()
+            cwd_dir = root / "untrusted-cwd"
+            cwd_dir.mkdir()
+            tracks_dir = root / "tracks"
+            tracks_dir.mkdir()
+            wav_path = tracks_dir / "001.wav"
+            with wave.open(str(wav_path), "wb") as wav:
+                wav.setnchannels(2)
+                wav.setsampwidth(2)
+                wav.setframerate(8000)
+                wav.writeframes(b"\x00\x01" * 1600)
+
+            tilde_junc = cwd_dir / "~"
+            _winapi.CreateJunction(str(victim), str(tilde_junc))
+            previous_cwd = os.getcwd()
+            try:
+                os.chdir(cwd_dir)
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    reject_symlink_path(Path("~/models"), "output")
+
+                calls = []
+                fake_hub = types.SimpleNamespace(snapshot_download=lambda **kw: calls.append(kw))
+                with patch.dict(sys.modules, {"huggingface_hub": fake_hub}):
+                    with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                        download_model("optimized", Path("~/models"))
+                self.assertEqual(calls, [])
+
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    mix_tracks([wav_path], Path("~/mix.mp3"), crossfade_seconds=0.0)
+
+                doc = {
+                    "tracks": [
+                        {
+                            "source": "001.wav",
+                            "selection_reason": "test",
+                            "stage": "production",
+                        }
+                    ],
+                    "transitions": [],
+                }
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    render_arrangement(doc, Path("~/arranged.wav"), base=tracks_dir)
+
+                with self.assertRaisesRegex(SystemExit, "symlinked or junctioned"):
+                    main(
+                        [
+                            "analyze",
+                            "--input-dir",
+                            str(tracks_dir),
+                            "--pattern",
+                            "*.wav",
+                            "--json-output",
+                            "~/report.json",
+                        ]
+                    )
+            finally:
+                os.chdir(previous_cwd)
+                os.rmdir(tilde_junc)
+
 
 if __name__ == "__main__":
     unittest.main()

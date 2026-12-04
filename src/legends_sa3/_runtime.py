@@ -7,47 +7,54 @@ import secrets
 import sys
 from pathlib import Path
 
-from .hosted import _is_symlink_or_junction, reject_symlink_path
+from .hosted import reject_symlink_path
 
 
 def resolve_executable(name: str) -> str | None:
     """Resolve an executable from explicit, trusted absolute PATH directories.
 
     Iterates explicit ``PATH`` entries directly without consulting CWD, skips
-    empty/relative/symlink/junction directories, skips ``Path.cwd().resolve()``
-    on Windows even if listed on ``PATH``, and matches only ``.exe`` binaries on
-    Windows (never ``.cmd``, ``.bat``, ``.vbs``, or ``.ps1`` wrappers).
+    empty, relative, traversal, and control-character entries, rejects resolved
+    directories or symlinked binary targets inside CWD, and matches only
+    ``.exe`` binaries on Windows (never ``.cmd``, ``.bat``, ``.vbs``, or
+    ``.ps1`` wrappers). Legitimate package-manager symlinks and NTFS junctions
+    (Homebrew, WinGet, Scoop, Nix, Linux ``/bin``, macOS ``/var``) are allowed
+    when their resolved targets stay outside CWD.
     """
+    is_windows = sys.platform == "win32"
     if (
         not isinstance(name, str)
         or not name
+        or any(ch in name for ch in ("\x00", "\r", "\n"))
         or os.sep in name
         or (os.altsep and os.altsep in name)
+        or (is_windows and "\\" in name)
         or Path(name).name != name
     ):
         return None
 
-    is_windows = sys.platform == "win32"
     if is_windows:
         lowered = name.lower()
         if "." in lowered and not lowered.endswith(".exe"):
             return None
         target_name = name if lowered.endswith(".exe") else f"{name}.exe"
-        try:
-            cwd_resolved = os.path.normcase(str(Path.cwd().resolve()))
-        except OSError:
-            cwd_resolved = None
-        try:
-            cwd_abs = os.path.normcase(os.path.abspath(os.getcwd()))
-        except OSError:
-            cwd_abs = None
     else:
         target_name = name
-        cwd_resolved = None
-        cwd_abs = None
+
+    cwd_norms: set[str] = set()
+    try:
+        cwd_norms.add(os.path.normcase(str(Path.cwd().resolve())))
+    except (OSError, RuntimeError):
+        pass
+    try:
+        cwd_norms.add(os.path.normcase(os.path.abspath(os.getcwd())))
+    except OSError:
+        pass
 
     raw_path = os.environ.get("PATH", "")
     for raw_entry in raw_path.split(os.pathsep):
+        if any(ch in raw_entry for ch in ("\x00", "\r", "\n")):
+            continue
         entry = raw_entry.strip()
         if is_windows:
             entry = entry.strip('"').strip()
@@ -56,39 +63,41 @@ def resolve_executable(name: str) -> str | None:
         entry_path = Path(entry)
         if not entry_path.is_absolute() or ".." in entry_path.parts:
             continue
-        if is_windows:
-            try:
-                reject_symlink_path(entry_path, "PATH directory")
-            except ValueError:
-                continue
+        try:
             entry_abs = os.path.normcase(os.path.abspath(entry))
-            if cwd_abs is not None and entry_abs == cwd_abs:
-                continue
-        elif _is_symlink_or_junction(entry_path):
+        except (OSError, ValueError):
+            continue
+        if entry_abs in cwd_norms:
             continue
         try:
-            if not entry_path.is_dir():
-                continue
             resolved_dir = entry_path.resolve()
-        except OSError:
-            continue
-        if is_windows:
-            resolved_norm = os.path.normcase(str(resolved_dir))
-            if (cwd_resolved is not None and resolved_norm == cwd_resolved) or (
-                cwd_abs is not None and resolved_norm == cwd_abs
-            ):
+            if not resolved_dir.is_dir():
                 continue
+        except (OSError, RuntimeError):
+            continue
+        resolved_dir_norm = os.path.normcase(str(resolved_dir))
+        if resolved_dir_norm in cwd_norms:
+            continue
         candidate = resolved_dir / target_name
         try:
             if not candidate.is_file():
                 continue
-        except OSError:
+            resolved_candidate = candidate.resolve()
+            if not resolved_candidate.is_file():
+                continue
+        except (OSError, RuntimeError):
+            continue
+        resolved_parent_norm = os.path.normcase(str(resolved_candidate.parent))
+        if resolved_parent_norm in cwd_norms:
             continue
         if is_windows:
-            if candidate.suffix.lower() != ".exe":
+            if (
+                candidate.suffix.lower() != ".exe"
+                or resolved_candidate.suffix.lower() != ".exe"
+            ):
                 continue
             return str(candidate)
-        if os.access(candidate, os.X_OK):
+        if os.access(resolved_candidate, os.X_OK):
             return str(candidate)
     return None
 

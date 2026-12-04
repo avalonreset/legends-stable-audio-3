@@ -156,6 +156,7 @@ def _resolve_arrangement_tracks(
     allow_external_sources: bool = False,
 ) -> list[Path]:
     reject_symlink_path(base, "arrangement base directory")
+    base = base.expanduser()
     base_resolved = base.resolve()
     raw_tracks = document.get("tracks", [])
     if not isinstance(raw_tracks, list) or not raw_tracks:
@@ -203,8 +204,12 @@ def render_arrangement(
     """
     if output.suffix.lower() != ".wav":
         raise ValueError("arrange renders WAV; master and encode delivery formats afterward")
-    reject_symlink_path(output, "arrangement output path")
+    raw_output = output
+    reject_symlink_path(raw_output, "arrangement output path")
+    output = raw_output.expanduser()
+    raw_manifest_path = raw_output.with_suffix(".arrangement.json")
     manifest_path = output.with_suffix(".arrangement.json")
+    reject_symlink_path(raw_manifest_path, "arrangement receipt path")
     reject_symlink_path(manifest_path, "arrangement receipt path")
     if (output.exists() or manifest_path.exists()) and not overwrite:
         raise FileExistsError("output or arrangement receipt already exists; pass --overwrite to replace")
@@ -268,7 +273,9 @@ def render_arrangement(
         encoder.stdin.close()
         if encoder.wait(timeout=300) != 0:
             raise RuntimeError("arrangement encoder failed")
+        reject_symlink_path(raw_output, "arrangement output path")
         reject_symlink_path(output, "arrangement output path")
+        reject_symlink_path(raw_manifest_path, "arrangement receipt path")
         reject_symlink_path(manifest_path, "arrangement receipt path")
         if (output.exists() or manifest_path.exists()) and not overwrite:
             raise FileExistsError("output or arrangement receipt created concurrently; pass --overwrite to replace")

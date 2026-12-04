@@ -88,7 +88,7 @@ def assert_model_dir(model_dir: Path) -> None:
 
 def ffprobe_duration(path: Path, *, timeout: float = 60.0) -> float:
     reject_symlink_path(path, "audio path")
-    resolved = path.resolve()
+    resolved = path.expanduser().resolve()
     ffprobe = require_executable("ffprobe")
     proc = subprocess.run(
         [

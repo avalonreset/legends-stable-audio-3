@@ -67,7 +67,18 @@ class DoctorTests(unittest.TestCase):
             try:
                 os.chdir(cwd_dir)
                 poisoned_path = os.pathsep.join(
-                    ["", ".", "relbin", str(cwd_dir), str(trusted_bin)]
+                    [
+                        "",
+                        ".",
+                        "..",
+                        "relbin",
+                        "C:bin",
+                        f"{trusted_bin}\n",
+                        f"{trusted_bin}\r",
+                        str(trusted_bin / ".." / "trusted-bin"),
+                        str(cwd_dir),
+                        str(trusted_bin),
+                    ]
                 )
                 with patch.object(sys, "platform", "win32"), patch.dict(
                     os.environ, {"PATH": poisoned_path}
@@ -79,6 +90,9 @@ class DoctorTests(unittest.TestCase):
                         )
                     self.assertIsNone(resolve_executable("bash.cmd"))
                     self.assertIsNone(resolve_executable("subdir/ffmpeg"))
+                    self.assertIsNone(resolve_executable(r"subdir\ffmpeg"))
+                    self.assertIsNone(resolve_executable("ffmpeg\n"))
+                    self.assertIsNone(resolve_executable("ffmpeg\x00"))
                     with self.assertRaises(RuntimeError):
                         ensure_bash_available()
                     with self.assertRaises(RuntimeError):
@@ -91,36 +105,113 @@ class DoctorTests(unittest.TestCase):
                         (trusted_bin / f"{tool}.exe").write_bytes(b"MZ")
                         resolved = resolve_executable(tool)
                         self.assertEqual(resolved, str((trusted_bin / f"{tool}.exe").resolve()))
+
+                    # NUL/CR/LF-containing PATH entries are rejected even if targeting trusted_bin.
+                    with patch("legends_sa3._runtime.os.environ", {"PATH": f"{trusted_bin}\x00"}):
+                        self.assertIsNone(resolve_executable("ffmpeg"))
+
+                    # A symlinked .exe resolving to a non-.exe wrapper or into CWD must be rejected.
+                    resolved_trusted_bin = trusted_bin.resolve()
+                    resolved_ffmpeg = resolved_trusted_bin / "ffmpeg.exe"
+                    resolved_fake_shim = (trusted_bin / "ffmpeg.cmd").resolve()
+                    resolved_cwd_ffmpeg = (cwd_dir / "ffmpeg.exe").resolve()
+                    real_resolve = Path.resolve
+
+                    def resolve_to_cmd(path_obj: Path, *args, **kwargs) -> Path:
+                        if path_obj == resolved_ffmpeg:
+                            return resolved_fake_shim
+                        return real_resolve(path_obj, *args, **kwargs)
+
+                    with patch.object(Path, "resolve", autospec=True, side_effect=resolve_to_cmd):
+                        self.assertIsNone(resolve_executable("ffmpeg"))
+
+                    def resolve_to_cwd_exe(path_obj: Path, *args, **kwargs) -> Path:
+                        if path_obj == resolved_ffmpeg:
+                            return resolved_cwd_ffmpeg
+                        return real_resolve(path_obj, *args, **kwargs)
+
+                    with patch.object(Path, "resolve", autospec=True, side_effect=resolve_to_cwd_exe):
+                        self.assertIsNone(resolve_executable("ffmpeg"))
+
+                    # Simulate macOS /var/folders/... symlinked parent directory under win32 platform.
+                    with patch(
+                        "legends_sa3.hosted._is_symlink_or_junction",
+                        return_value=True,
+                    ):
+                        self.assertEqual(
+                            resolve_executable("ffmpeg"),
+                            str(resolved_ffmpeg),
+                        )
             finally:
                 os.chdir(previous_cwd)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows NTFS directory junction PATH test")
-    def test_resolve_executable_skips_windows_ntfs_junction_path_entry(self):
+    def test_resolve_executable_windows_ntfs_junction_allows_trusted_and_rejects_cwd(self):
         import _winapi
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            target = root / "real-bin"
-            target.mkdir()
+            target = root / "scoop" / "apps" / "ffmpeg" / "7.1" / "bin"
+            target.mkdir(parents=True)
             (target / "ffmpeg.exe").write_bytes(b"MZ")
-            junc = root / "junc-bin"
-            _winapi.CreateJunction(str(target), str(junc))
-            try:
-                with patch.dict(os.environ, {"PATH": str(junc)}):
-                    self.assertIsNone(resolve_executable("ffmpeg"))
-            finally:
-                os.rmdir(junc)
+            current_junc = root / "scoop" / "apps" / "ffmpeg" / "current"
+            _winapi.CreateJunction(str(target.parent), str(current_junc))
 
-    def test_resolve_executable_posix_skips_empty_relative_and_symlink_dirs(self):
+            direct_junc = root / "junc-bin"
+            _winapi.CreateJunction(str(target), str(direct_junc))
+
+            cwd_dir = root / "untrusted-cwd"
+            cwd_dir.mkdir()
+            (cwd_dir / "ffmpeg.exe").write_bytes(b"MZ")
+            cwd_junc = root / "junc-cwd"
+            _winapi.CreateJunction(str(cwd_dir), str(cwd_junc))
+
+            previous_cwd = os.getcwd()
+            try:
+                os.chdir(cwd_dir)
+                # Legitimate Scoop-style nested junction and direct junction PATH entries succeed.
+                with patch.dict(os.environ, {"PATH": str(current_junc / "bin")}):
+                    self.assertEqual(
+                        resolve_executable("ffmpeg"),
+                        str((target / "ffmpeg.exe").resolve()),
+                    )
+                with patch.dict(os.environ, {"PATH": str(direct_junc)}):
+                    self.assertEqual(
+                        resolve_executable("ffmpeg"),
+                        str((target / "ffmpeg.exe").resolve()),
+                    )
+
+                # Junction pointing into CWD must be rejected even if listed alone or ahead of trusted bin.
+                with patch.dict(os.environ, {"PATH": str(cwd_junc)}):
+                    self.assertIsNone(resolve_executable("ffmpeg"))
+                with patch.dict(
+                    os.environ, {"PATH": os.pathsep.join([str(cwd_junc), str(direct_junc)])}
+                ):
+                    self.assertEqual(
+                        resolve_executable("ffmpeg"),
+                        str((target / "ffmpeg.exe").resolve()),
+                    )
+            finally:
+                os.chdir(previous_cwd)
+                os.rmdir(cwd_junc)
+                os.rmdir(direct_junc)
+                os.rmdir(current_junc)
+
+    def test_resolve_executable_posix_allows_trusted_symlinks_and_rejects_cwd_targets(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             cwd_dir = root / "cwd"
             cwd_dir.mkdir()
-            good_dir = root / "bin"
+            good_dir = root / "usr-bin"
             good_dir.mkdir()
+            cellar_dir = root / "cellar-bin"
+            cellar_dir.mkdir()
             exe = good_dir / "ffmpeg"
             exe.write_text("#!/bin/sh\n", encoding="utf-8")
             exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+            cellar_exe = cellar_dir / "ffmpeg-real"
+            cellar_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+            cellar_exe.chmod(cellar_exe.stat().st_mode | stat.S_IXUSR)
             cwd_exe = cwd_dir / "ffmpeg"
             cwd_exe.write_text("#!/bin/sh\n", encoding="utf-8")
             cwd_exe.chmod(cwd_exe.stat().st_mode | stat.S_IXUSR)
@@ -128,19 +219,90 @@ class DoctorTests(unittest.TestCase):
             previous_cwd = os.getcwd()
             try:
                 os.chdir(cwd_dir)
-                path_val = os.pathsep.join(["", ".", "bin", str(good_dir)])
+                path_val = os.pathsep.join(["", ".", "..", "usr-bin", str(cwd_dir), str(good_dir)])
                 with patch.object(sys, "platform", "linux"), patch.dict(
                     os.environ, {"PATH": path_val}
                 ), patch("os.access", return_value=True):
                     self.assertEqual(resolve_executable("ffmpeg"), str(exe.resolve()))
 
+                # Symlinked PATH directory pointing to trusted non-CWD directory succeeds (Linux /bin, Nix).
+                # Symlinked PATH directory pointing into CWD is rejected.
+                # Symlinked binary preserving argv[0] (Homebrew/multi-call) succeeds when target is outside CWD,
+                # and is rejected when target resolves into CWD.
+                real_resolve = Path.resolve
+                resolved_good_dir = good_dir.resolve()
+                resolved_cwd_dir = cwd_dir.resolve()
+                resolved_exe = resolved_good_dir / "ffmpeg"
+                resolved_cellar_exe = cellar_exe.resolve()
+                resolved_cwd_exe = cwd_exe.resolve()
+                virtual_trusted_link = root / "bin-link"
+                virtual_cwd_link = root / "cwd-link"
+
+                def resolve_dir_links(path_obj: Path, *args, **kwargs) -> Path:
+                    if path_obj == virtual_trusted_link:
+                        return resolved_good_dir
+                    if path_obj == virtual_cwd_link:
+                        return resolved_cwd_dir
+                    return real_resolve(path_obj, *args, **kwargs)
+
+                with patch.object(sys, "platform", "linux"), patch.object(
+                    Path, "resolve", autospec=True, side_effect=resolve_dir_links
+                ), patch("os.access", return_value=True):
+                    with patch.dict(os.environ, {"PATH": str(virtual_trusted_link)}):
+                        self.assertEqual(resolve_executable("ffmpeg"), str(resolved_exe))
+                    with patch.dict(os.environ, {"PATH": str(virtual_cwd_link)}):
+                        self.assertIsNone(resolve_executable("ffmpeg"))
+
+                def resolve_homebrew_binary(path_obj: Path, *args, **kwargs) -> Path:
+                    if path_obj == resolved_exe:
+                        return resolved_cellar_exe
+                    return real_resolve(path_obj, *args, **kwargs)
+
                 with patch.object(sys, "platform", "linux"), patch.dict(
                     os.environ, {"PATH": str(good_dir)}
-                ), patch(
-                    "legends_sa3._runtime._is_symlink_or_junction",
-                    side_effect=lambda p: Path(p) == good_dir,
-                ):
+                ), patch.object(
+                    Path, "resolve", autospec=True, side_effect=resolve_homebrew_binary
+                ), patch("os.access", return_value=True) as access_mock:
+                    # Preserves symlinked candidate path for argv[0] dispatch, checks X_OK on target.
+                    self.assertEqual(resolve_executable("ffmpeg"), str(resolved_exe))
+                    access_mock.assert_called_with(resolved_cellar_exe, os.X_OK)
+
+                def resolve_binary_into_cwd(path_obj: Path, *args, **kwargs) -> Path:
+                    if path_obj == resolved_exe:
+                        return resolved_cwd_exe
+                    return real_resolve(path_obj, *args, **kwargs)
+
+                with patch.object(sys, "platform", "linux"), patch.dict(
+                    os.environ, {"PATH": str(good_dir)}
+                ), patch.object(
+                    Path, "resolve", autospec=True, side_effect=resolve_binary_into_cwd
+                ), patch("os.access", return_value=True):
                     self.assertIsNone(resolve_executable("ffmpeg"))
+
+                if sys.platform != "win32":
+                    # Real POSIX symlinks (runs on Linux and macOS CI).
+                    posix_trusted_link = root / "real-bin-link"
+                    posix_trusted_link.symlink_to(good_dir, target_is_directory=True)
+                    posix_cwd_link = root / "real-cwd-link"
+                    posix_cwd_link.symlink_to(cwd_dir, target_is_directory=True)
+                    homebrew_bin = root / "homebrew-bin"
+                    homebrew_bin.mkdir()
+                    (homebrew_bin / "ffmpeg").symlink_to(cellar_exe)
+                    evil_bin = root / "evil-bin"
+                    evil_bin.mkdir()
+                    (evil_bin / "ffmpeg").symlink_to(cwd_exe)
+
+                    with patch.dict(os.environ, {"PATH": str(posix_trusted_link)}):
+                        self.assertEqual(resolve_executable("ffmpeg"), str(exe.resolve()))
+                    with patch.dict(os.environ, {"PATH": str(posix_cwd_link)}):
+                        self.assertIsNone(resolve_executable("ffmpeg"))
+                    with patch.dict(os.environ, {"PATH": str(homebrew_bin)}):
+                        self.assertEqual(
+                            resolve_executable("ffmpeg"),
+                            str(homebrew_bin.resolve() / "ffmpeg"),
+                        )
+                    with patch.dict(os.environ, {"PATH": str(evil_bin)}):
+                        self.assertIsNone(resolve_executable("ffmpeg"))
             finally:
                 os.chdir(previous_cwd)
 
