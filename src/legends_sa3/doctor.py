@@ -7,6 +7,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from .hosted import _is_symlink_or_junction, reject_symlink_path
+
 
 @dataclass(frozen=True)
 class DoctorReport:
@@ -62,8 +64,7 @@ def run_doctor() -> DoctorReport:
 
 
 def assert_model_dir(model_dir: Path) -> None:
-    if model_dir.is_symlink():
-        raise ValueError(f"Refusing symlinked model directory: {model_dir}")
+    reject_symlink_path(model_dir, "model directory")
     required = [
         model_dir / "model_config.json",
         model_dir / "model.safetensors",
@@ -71,11 +72,11 @@ def assert_model_dir(model_dir: Path) -> None:
         model_dir / "t5gemma-b-b-ul2" / "model.safetensors",
         model_dir / "t5gemma-b-b-ul2" / "tokenizer.json",
     ]
-    if (model_dir / "t5gemma-b-b-ul2").is_symlink():
-        raise ValueError(f"Refusing symlinked conditioner directory in {model_dir}")
+    if _is_symlink_or_junction(model_dir / "t5gemma-b-b-ul2"):
+        raise ValueError(f"Refusing symlinked or junctioned conditioner directory in {model_dir}")
     for req in required:
-        if req.is_symlink():
-            raise ValueError(f"Refusing symlinked model file: {req}")
+        if _is_symlink_or_junction(req):
+            raise ValueError(f"Refusing symlinked or junctioned model file: {req}")
     missing = [str(path.relative_to(model_dir)) for path in required if not path.exists()]
     if missing:
         raise FileNotFoundError(
@@ -86,8 +87,7 @@ def assert_model_dir(model_dir: Path) -> None:
 
 
 def ffprobe_duration(path: Path, *, timeout: float = 60.0) -> float:
-    if path.is_symlink():
-        raise ValueError(f"Refusing symlinked audio path: {path}")
+    reject_symlink_path(path, "audio path")
     resolved = path.resolve()
     proc = subprocess.run(
         [

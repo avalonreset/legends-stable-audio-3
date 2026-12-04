@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from .doctor import assert_model_dir
+from .hosted import _is_symlink_or_junction, reject_symlink_path
 from .prompts import NEGATIVE_PROMPT_INSTRUMENTAL, build_prompt
 
 BITRATE_RE = re.compile(r"^[1-9]\d{1,3}[kK]?$")
@@ -16,8 +17,7 @@ MAX_CONFIG_BYTES = 1_048_576
 
 def add_stable_audio_repo(repo: Path | None) -> None:
     if repo is not None:
-        if repo.is_symlink():
-            raise ValueError(f"Refusing symlinked stable_audio_repo path: {repo}")
+        reject_symlink_path(repo, "stable_audio_repo path")
         sys.path.insert(0, str(repo.resolve()))
 
 
@@ -38,8 +38,8 @@ def load_model(model_dir: Path, stable_audio_repo: Path | None = None):
 
     config_path = model_dir / "model_config.json"
     weights_path = model_dir / "model.safetensors"
-    if config_path.is_symlink() or weights_path.is_symlink():
-        raise ValueError("Refusing symlinked model configuration or safetensors weights")
+    if _is_symlink_or_junction(config_path) or _is_symlink_or_junction(weights_path):
+        raise ValueError("Refusing symlinked or junctioned model configuration or safetensors weights")
     if config_path.stat().st_size > MAX_CONFIG_BYTES:
         raise ValueError("model_config.json exceeds 1 MiB safety limit")
     with config_path.open("r", encoding="utf-8") as f:
@@ -67,8 +67,8 @@ def convert_audio_to_mp3(
 ) -> None:
     if not BITRATE_RE.fullmatch(bitrate):
         raise ValueError(f"Invalid MP3 bitrate: {bitrate!r}")
-    if input_path.is_symlink() or output_path.is_symlink():
-        raise ValueError("Refusing symlinked audio input or MP3 output path")
+    reject_symlink_path(input_path, "audio input path")
+    reject_symlink_path(output_path, "MP3 output path")
     subprocess.run(
         [
             "ffmpeg",
@@ -94,8 +94,7 @@ def validate_lora_ckpt_paths(lora_ckpt_paths: list[Path]) -> list[Path]:
     validated: list[Path] = []
     missing_loras: list[str] = []
     for path in lora_ckpt_paths:
-        if path.is_symlink():
-            raise ValueError(f"Refusing symlinked LoRA checkpoint: {path}")
+        reject_symlink_path(path, "LoRA checkpoint")
         if path.suffix.lower() != ".safetensors":
             raise ValueError(
                 f"LoRA checkpoint must be a .safetensors file (pickle checkpoints are forbidden): {path}"
@@ -133,11 +132,10 @@ def generate_track_batch(
 ) -> list[Path]:
     if not BITRATE_RE.fullmatch(mp3_bitrate):
         raise ValueError(f"Invalid MP3 bitrate: {mp3_bitrate!r}")
-    if output_dir.is_symlink():
-        raise ValueError(f"Refusing symlinked output directory: {output_dir}")
+    reject_symlink_path(output_dir, "output directory")
     manifest_file = output_dir / "manifest.json"
-    if manifest_file.is_symlink():
-        raise ValueError(f"Refusing symlinked manifest path: {manifest_file}")
+    if _is_symlink_or_junction(manifest_file):
+        raise ValueError(f"Refusing symlinked or junctioned manifest path: {manifest_file}")
     if manifest_file.exists() and not overwrite:
         raise FileExistsError(
             f"Refusing to overwrite existing generation manifest without --overwrite: {manifest_file}"
@@ -159,8 +157,10 @@ def generate_track_batch(
 
     track_dir = output_dir / "tracks_mp3"
     temp_dir = output_dir / "tmp_wav"
-    if track_dir.is_symlink() or temp_dir.is_symlink():
-        raise ValueError(f"Refusing symlinked track or temporary directory inside {output_dir}")
+    if _is_symlink_or_junction(track_dir) or _is_symlink_or_junction(temp_dir):
+        raise ValueError(
+            f"Refusing symlinked or junctioned track or temporary directory inside {output_dir}"
+        )
     track_dir.mkdir(parents=True, exist_ok=True)
     temp_dir.mkdir(parents=True, exist_ok=True)
 
@@ -197,8 +197,10 @@ def generate_track_batch(
         slug = f"{index:03d}"
         mp3_path = track_dir / f"{slug}.mp3"
         wav_path = temp_dir / f"{slug}.wav"
-        if mp3_path.is_symlink() or wav_path.is_symlink():
-            raise ValueError(f"Refusing symlinked track or temporary audio file: {mp3_path}")
+        if _is_symlink_or_junction(mp3_path) or _is_symlink_or_junction(wav_path):
+            raise ValueError(
+                f"Refusing symlinked or junctioned track or temporary audio file: {mp3_path}"
+            )
         track_paths.append(mp3_path)
         if mp3_path.exists():
             if not overwrite:

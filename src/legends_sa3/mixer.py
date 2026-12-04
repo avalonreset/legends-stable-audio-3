@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .hosted import _is_symlink_or_junction, reject_symlink_path
+
 MIN_DBFS = -120.0
 MIX_POLICIES = ("active-cue", "strict")
 QUALITY_GATES = ("warn", "fail", "off")
@@ -43,8 +45,7 @@ def decode_audio(
     timeout: float = 300.0,
     max_pcm_bytes: int = MAX_PCM_BYTES,
 ) -> np.ndarray:
-    if path.is_symlink():
-        raise ValueError(f"Refusing symlinked audio file: {path}")
+    reject_symlink_path(path, "audio file")
     resolved = path.resolve()
     args = [
         "ffmpeg",
@@ -78,8 +79,7 @@ def decode_audio(
 def start_encoder(output_path: Path, sample_rate: int, channels: int, bitrate: str) -> subprocess.Popen:
     if not BITRATE_RE.fullmatch(bitrate):
         raise ValueError(f"Invalid audio bitrate: {bitrate!r}")
-    if output_path.is_symlink() or output_path.parent.is_symlink():
-        raise ValueError(f"Refusing symlinked encoder output path: {output_path}")
+    reject_symlink_path(output_path, "encoder output path")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     args = [
         "ffmpeg",
@@ -272,18 +272,16 @@ def mix_tracks(
         raise ValueError(f"mix_policy must be one of {', '.join(MIX_POLICIES)}")
     if quality_gate not in QUALITY_GATES:
         raise ValueError(f"quality_gate must be one of {', '.join(QUALITY_GATES)}")
-    if output_path.is_symlink() or output_path.parent.is_symlink():
-        raise ValueError(f"Refusing symlinked mix output path: {output_path}")
-    if manifest_path is not None and manifest_path.is_symlink():
-        raise ValueError(f"Refusing symlinked mix manifest path: {manifest_path}")
+    reject_symlink_path(output_path, "mix output path")
+    if manifest_path is not None:
+        reject_symlink_path(manifest_path, "mix manifest path")
     if not overwrite:
         if output_path.exists():
             raise FileExistsError(f"Refusing to overwrite existing mix output without --overwrite: {output_path}")
         if manifest_path is not None and manifest_path.exists():
             raise FileExistsError(f"Refusing to overwrite existing mix manifest without --overwrite: {manifest_path}")
     for track in track_paths:
-        if track.is_symlink():
-            raise ValueError(f"Refusing symlinked input track: {track}")
+        reject_symlink_path(track, "input track")
 
     crossfade_samples = int(round(sample_rate * crossfade_seconds))
     if crossfade_samples < 0:
@@ -309,8 +307,8 @@ def mix_tracks(
             preflight_analyses[track] = analysis
 
     temp_output = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
-    if temp_output.is_symlink():
-        raise ValueError(f"Refusing symlinked temporary output path: {temp_output}")
+    if _is_symlink_or_junction(temp_output):
+        raise ValueError(f"Refusing symlinked or junctioned temporary output path: {temp_output}")
     if temp_output.exists():
         temp_output.unlink()
 

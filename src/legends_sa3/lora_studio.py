@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -99,33 +100,107 @@ def clone_or_update_underfit(
         if update:
             if git_text(root, "status", "--porcelain"):
                 raise RuntimeError("Refusing to update an Underfit checkout with local changes.")
+            subprocess.run(["git", "-C", str(root), "config", "core.autocrlf", "false"], check=True)
             subprocess.run(
-                ["git", "-C", str(root), "fetch", "--depth", "1", "origin", UNDERFIT_COMMIT],
+                [
+                    "git",
+                    "-C",
+                    str(root),
+                    "-c",
+                    "core.autocrlf=false",
+                    "fetch",
+                    "--depth",
+                    "1",
+                    "origin",
+                    UNDERFIT_COMMIT,
+                ],
                 check=True,
             )
             subprocess.run(
-                ["git", "-C", str(root), "checkout", "--detach", "FETCH_HEAD"],
+                [
+                    "git",
+                    "-C",
+                    str(root),
+                    "-c",
+                    "core.autocrlf=false",
+                    "checkout",
+                    "--force",
+                    "--detach",
+                    "FETCH_HEAD",
+                ],
                 check=True,
             )
+            verify_underfit_checkout(root, allow_crlf=False)
     elif root.exists() and any(root.iterdir()):
         raise FileExistsError(f"Underfit root exists and is not an empty git checkout: {root}")
     else:
         root.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "-C", str(root), "init"], check=True)
-        subprocess.run(["git", "-C", str(root), "remote", "add", "origin", UNDERFIT_REPO_URL], check=True)
+        subprocess.run(["git", "-C", str(root), "config", "core.autocrlf", "false"], check=True)
         subprocess.run(
-            ["git", "-C", str(root), "fetch", "--depth", "1", "origin", UNDERFIT_COMMIT],
+            ["git", "-C", str(root), "remote", "add", "origin", UNDERFIT_REPO_URL],
             check=True,
         )
         subprocess.run(
-            ["git", "-C", str(root), "checkout", "--detach", "FETCH_HEAD"],
+            [
+                "git",
+                "-C",
+                str(root),
+                "-c",
+                "core.autocrlf=false",
+                "fetch",
+                "--depth",
+                "1",
+                "origin",
+                UNDERFIT_COMMIT,
+            ],
             check=True,
         )
-    verify_underfit_checkout(root)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "-c",
+                "core.autocrlf=false",
+                "checkout",
+                "--detach",
+                "FETCH_HEAD",
+            ],
+            check=True,
+        )
+        verify_underfit_checkout(root, allow_crlf=False)
     return root
 
 
-def verify_underfit_checkout(root: Path) -> None:
+def _verify_underfit_license(root: Path, *, allow_crlf: bool) -> None:
+    license_path = root / "LICENSE"
+    license_hash = sha256_file(license_path)
+    if license_hash == UNDERFIT_LICENSE_SHA256:
+        return
+    raw_license = license_path.read_bytes()
+    lf_hash = hashlib.sha256(raw_license.replace(b"\r\n", b"\n")).hexdigest()
+    if b"\r\n" in raw_license and lf_hash == UNDERFIT_LICENSE_SHA256:
+        if not allow_crlf:
+            raise RuntimeError(
+                "Underfit LICENSE has CRLF line endings (git core.autocrlf=true); "
+                "re-run `legends-sa3 lora-studio install --update` or check out with "
+                "`git -c core.autocrlf=false` to keep pure LF line endings."
+            )
+        warnings.warn(
+            "Underfit LICENSE has CRLF line endings on disk; LF-normalized SHA-256 matches "
+            "the pinned MIT license. Re-run `legends-sa3 lora-studio install --update` to "
+            "normalize LICENSE, install.sh, and run.sh to LF.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return
+    raise RuntimeError(
+        f"Unexpected Underfit LICENSE hash: {license_hash}; expected {UNDERFIT_LICENSE_SHA256}"
+    )
+
+
+def verify_underfit_checkout(root: Path, *, allow_crlf: bool = True) -> None:
     root = root.expanduser()
     if not (root / ".git").exists():
         raise RuntimeError(f"Underfit root is not a git checkout: {root}")
@@ -139,15 +214,11 @@ def verify_underfit_checkout(root: Path) -> None:
     missing = [item for item in required if not (root / item).exists()]
     if missing:
         raise FileNotFoundError(f"Underfit checkout is missing required files: {', '.join(missing)}")
-    license_hash = sha256_file(root / "LICENSE")
-    if license_hash != UNDERFIT_LICENSE_SHA256:
-        raise RuntimeError(
-            f"Unexpected Underfit LICENSE hash: {license_hash}; expected {UNDERFIT_LICENSE_SHA256}"
-        )
+    _verify_underfit_license(root, allow_crlf=allow_crlf)
 
 
 def run_underfit_install(*, root: Path, backend: str | None = "sa3", no_setup: bool = False) -> None:
-    verify_underfit_checkout(root)
+    verify_underfit_checkout(root, allow_crlf=False)
     bash = ensure_bash_available()
     command = [bash, "install.sh"]
     if no_setup:
@@ -165,7 +236,7 @@ def run_underfit_dashboard(
     state_dir: Path | None = None,
     models_dir: Path | None = None,
 ) -> None:
-    verify_underfit_checkout(root)
+    verify_underfit_checkout(root, allow_crlf=False)
     bash = ensure_bash_available()
     env = os.environ.copy()
     if host:

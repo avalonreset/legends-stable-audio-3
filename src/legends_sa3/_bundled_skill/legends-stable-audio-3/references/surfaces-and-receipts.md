@@ -58,13 +58,20 @@ Before any paid API or web-studio generation:
 4. state call count and maximum expected cost;
 5. obtain authorization for that scoped run.
 
-Live Platform docs (`https://platform.stability.ai/pricing`, `llms.txt`, and
-the v2beta API reference verified on 2026-12-03) list 8 credits ($0.08) per
-successful Stable Audio 3 request, while earlier v2beta references listed 26
-credits ($0.26). Preflight planners keep the conservative 26-credit ceiling so
-budgets never silently underestimate spend. Verify live pricing and balance
-immediately before spending. Never record an API key. Download, verify, and
-hash successful hosted results promptly.
+Live empirical verification on 2026-12-03 confirmed 8 credits ($0.08) per
+successful Stable Audio 3 generation (verified via live balance delta
+341 -> 333 and Stability Docs MCP "Flat rate of 8 credits per successful
+generation", matching `https://platform.stability.ai/pricing`, `llms.txt`, and
+the v2beta API reference), while earlier v2beta references listed 26 credits
+($0.26). Preflight planners keep the conservative 26-credit ceiling (override
+with `--credits-per-job 8`) so budgets never silently underestimate spend.
+Observed live API realities: `GET /v2beta/audio/results/{id}` returns no
+billing headers, `GET /v1/user/balance` has ~30-45s eventual-consistency lag
+after completion, and repeated `large result` GETs return bit-exact identical
+PCM audio while Stability re-signs a fresh C2PA JUMBF chunk per download (so
+container-level `output_sha256` changes per GET even though PCM samples are
+identical). Verify live pricing and balance immediately before spending. Never
+record an API key. Download, verify, and hash successful hosted results promptly.
 
 For browser work, prove the prompt, mode, length, displayed model, balance, and
 enabled Start control before generation. Afterward, prove the result, credit

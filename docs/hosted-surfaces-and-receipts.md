@@ -39,19 +39,35 @@ Before any paid API or web-studio action:
 4. state the expected call count and maximum expected cost;
 5. obtain the user's authorization for that scoped run.
 
-Live Stability AI documentation (`https://platform.stability.ai/pricing`,
-`https://platform.stability.ai/llms.txt`, and the v2beta API reference checked
-on `2026-12-03`) lists `8` credits (`$0.08`) per successful Stable Audio 3
-request, down from the earlier `26` credits (`$0.26`) observed on `2026-09-02`
-and in cached v2beta snapshots. Because preflight budgets must never silently
-underestimate spend, `legends-sa3 large plan` and `production-plan` keep `26`
-credits as the conservative ceiling default while also showing the published `8`
-credit figure and supporting `--credits-per-job` overrides. Verify the live
-API reference, your account balance, and the active credit pool immediately
-before spending. When the live API returns credit or billing headers,
-`legends-sa3 large generate` and `large result` print them and store them in the
-receipt. For optional, read-only agent lookups of live Stability AI API docs
-(`$0`, ambient MCP off), Stability AI also hosts a public Docs MCP server at
+Live empirical verification on `2026-12-03` confirmed that a Stability Platform
+Stable Audio 3 generation debits `8` credits (`$0.08`, verified via live account
+balance delta `341 -> 333`), matching Stability Docs MCP (`"Flat rate of 8
+credits per successful generation"`), `https://platform.stability.ai/pricing`,
+`https://platform.stability.ai/llms.txt`, and the v2beta API reference, down
+from the earlier `26` credits (`$0.26`) observed on `2026-09-02` and in cached
+v2beta snapshots. Because preflight budgets must never silently underestimate
+spend, `legends-sa3 large plan` and `production-plan` keep `26` credits as the
+conservative ceiling default (`CONSERVATIVE_REFERENCE_CREDITS = 26`) while
+exposing `published_reference_credits: 8` (`PUBLISHED_REFERENCE_CREDITS = 8`)
+and supporting `--credits-per-job 8` overrides. Verify the live API reference,
+your account balance, and the active credit pool immediately before spending.
+
+Live `2026-12-03` API observations to account for in receipts and audits:
+
+- `GET /v2beta/audio/results/{id}` currently returns no billing headers
+  (`x-credits-*`, `content-cost`), `seed`, or `finish-reason`; `legends-sa3
+  large generate` and `large result` still capture, print, and record billing
+  headers whenever Stability returns them.
+- `GET /v1/user/balance` has ~30-45s eventual-consistency lag after completion,
+  so wait before reconciling account balance deltas.
+- Repeated `legends-sa3 large result` GETs spend `0` additional credits and
+  return bit-exact identical PCM audio (`data` chunk identical), while
+  Stability re-signs a fresh trailing C2PA JUMBF provenance chunk per download.
+  Container-level file SHA-256 therefore changes across repeated GETs of the
+  same `generation_id`, even though the audio samples are identical.
+
+For optional, read-only agent lookups of live Stability AI API docs (`$0`,
+ambient MCP off), Stability AI also hosts a public Docs MCP server at
 `https://docs.stability.ai/mcp` (`https://docs.stability.ai/ai/docs-mcp`).
 
 Never record an API key. After a successful hosted result, download promptly,

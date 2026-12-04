@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import sys
 import tempfile
 import types
@@ -249,6 +250,63 @@ class ModelDownloadTests(unittest.TestCase):
             (root / "model.safetensors").write_bytes(b"model")
             with self.assertRaisesRegex(FileNotFoundError, "T5Gemma|t5gemma"):
                 assert_model_dir(root)
+
+    def test_download_rejects_junction_detected_during_post_download_walk(self):
+        def fake_dl(**kwargs):
+            local_dir = Path(kwargs["local_dir"])
+            _populate_fake_bundle("stable-audio-3-optimized", local_dir)
+
+        fake_hub = types.SimpleNamespace(snapshot_download=fake_dl)
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            sys.modules, {"huggingface_hub": fake_hub}
+        ):
+            dest = Path(temp) / "opt"
+            bad_subdir = dest / "MLX"
+            with patch(
+                "legends_sa3.hf_download._is_symlink_or_junction",
+                side_effect=lambda p: Path(p) == bad_subdir,
+            ):
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned downloaded directory"):
+                    download_model("optimized", dest)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows NTFS directory junction test")
+    def test_download_rejects_windows_ntfs_junction_output_and_downloaded_subdir(self):
+        import _winapi
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "secret.txt").write_text("do-not-read", encoding="utf-8")
+
+            junc_out = root / "junc-out"
+            _winapi.CreateJunction(str(outside), str(junc_out))
+            try:
+                calls = []
+                fake_hub = types.SimpleNamespace(snapshot_download=lambda **kw: calls.append(kw))
+                with patch.dict(sys.modules, {"huggingface_hub": fake_hub}):
+                    with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                        download_model("optimized", junc_out / "sub")
+                    self.assertEqual(calls, [])
+            finally:
+                os.rmdir(junc_out)
+
+            dest = root / "downloaded"
+            nested_junc = dest / "MLX"
+
+            def fake_dl_with_junction(**kwargs):
+                local_dir = Path(kwargs["local_dir"])
+                (local_dir / "tokenizer.model").write_bytes(b"tok")
+                _winapi.CreateJunction(str(outside), str(nested_junc))
+
+            fake_hub = types.SimpleNamespace(snapshot_download=fake_dl_with_junction)
+            try:
+                with patch.dict(sys.modules, {"huggingface_hub": fake_hub}):
+                    with self.assertRaisesRegex(ValueError, "symlinked or junctioned downloaded directory"):
+                        download_model("optimized", dest)
+            finally:
+                if nested_junc.exists() or os.path.isjunction(nested_junc):
+                    os.rmdir(nested_junc)
 
 
 if __name__ == "__main__":

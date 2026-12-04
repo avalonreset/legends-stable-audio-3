@@ -5,14 +5,15 @@ The Legends CLI sends this duration explicitly. The upstream API's omitted-field
 default remains 190 seconds. Set `--duration` deliberately for short cues,
 loops, SFX, or an explicit user override.
 
-Live Platform docs verified on 2026-12-03 list 8 credits ($0.08) per successful
-Stable Audio 3 generation regardless of duration, whereas earlier v2beta
-references listed 26 credits ($0.26). `production-plan` defaults to the
-conservative 26-credit ceiling (and also reports the 8-credit total) so budgets
-never silently underestimate spend; pass `--credits-per-job` after verifying
-your live account rate. Optimize usable music per paid job. Short trials do not
-save credits under flat-rate pricing. Verify current pricing before execution;
-the planner's cost is a reference estimate.
+Live empirical verification and Platform docs checked on 2026-12-03 confirmed
+8 credits ($0.08) per successful Stable Audio 3 generation regardless of
+duration (verified via live balance delta 341 -> 333 and Stability Docs MCP),
+whereas earlier v2beta references listed 26 credits ($0.26). `production-plan`
+defaults to the conservative 26-credit ceiling (and also reports the 8-credit
+total) so budgets never silently underestimate spend; pass `--credits-per-job 8`
+after verifying your live account rate. Optimize usable music per paid job.
+Short trials do not save credits under flat-rate pricing. Verify current pricing
+before execution; the planner's cost is a reference estimate.
 
 ## Calibrate the arrangement at production length
 
@@ -81,7 +82,7 @@ varied return, and musical ending]. [Production character].
 This is descriptive conditioning, not a guarantee of timed sections.
 Large has no exposed negative-prompt field.
 
-## Sources checked 2026-10-04
+## Sources checked 2026-12-03
 
 - https://platform.stability.ai/docs/api-reference
 - https://platform.stability.ai/pricing

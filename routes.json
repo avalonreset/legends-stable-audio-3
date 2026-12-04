@@ -10,6 +10,7 @@
     "currency": "Stability Platform credits (1 credit = $0.01)",
     "verified_date": "2026-12-03",
     "hosted_large_published_credits": 8,
+    "hosted_large_live_verified_credits": 8,
     "hosted_large_conservative_credits": 26,
     "preflight_default_credits": 26,
     "credit_pools": {
@@ -18,9 +19,9 @@
       "local": "$0 local compute (hardware and electricity only)"
     },
     "notes": [
-      "Live Stability AI docs (platform.stability.ai/pricing, platform.stability.ai/llms.txt, and docs.stability.ai/api-reference/stable-audio/*.md verified 2026-12-03) list 8 credits ($0.08) per Stable Audio 3 generation.",
-      "Earlier v2beta references listed 26 credits ($0.26) per generation; preflight defaults retain the conservative 26-credit ceiling so budgets never silently underestimate spend.",
-      "Verify live account pricing and balance before passing --confirmed-live-credits and --confirm-paid to legends-sa3 large generate; actual billed credit headers are printed and recorded in receipts whenever returned by the API."
+      "Live empirical verification on 2026-12-03 confirmed that a Stability Platform Stable Audio 3 generation debits 8 credits ($0.08) via live balance delta (341 -> 333), matching Stability Docs MCP ('Flat rate of 8 credits per successful generation'), platform.stability.ai/pricing, platform.stability.ai/llms.txt, and the v2beta API reference.",
+      "Earlier v2beta references listed 26 credits ($0.26) per generation; preflight defaults retain the conservative 26-credit ceiling (override with --credits-per-job 8) so budgets never silently underestimate spend.",
+      "Live API behavior observed 2026-12-03: GET /v2beta/audio/results/{id} returns no billing headers (x-credits-*, content-cost), GET /v1/user/balance has ~30-45s eventual-consistency lag after completion, and repeated large result GETs return bit-exact identical PCM audio while Stability re-signs a fresh C2PA JUMBF provenance chunk per download (container SHA-256 changes per GET)."
     ]
   },
   "adjacent_reference_surfaces": [
@@ -258,7 +259,7 @@
       "mode": "paid-api",
       "requires_confirmation": true,
       "auth": "env:STABILITY_API_KEY",
-      "credit_cost": "8 credits published ($0.08) / 26 credits conservative ceiling ($0.26); verify live balance",
+      "credit_cost": "8 credits live-verified ($0.08 on 2026-12-03) / 26 credits conservative ceiling ($0.26); /v1/user/balance lags ~30-45s",
       "cost_tag": "paid-stability-credits",
       "paid_api": true
     },
@@ -267,7 +268,7 @@
       "cli": "legends-sa3",
       "command": "large result --generation-id ID --output FILE [--output-format wav|mp3] [--overwrite]",
       "surface": "hosted-large",
-      "summary": "Resume polling and download an existing paid Stable Audio 3 Large job via GET without re-submitting or double-billing.",
+      "summary": "Resume polling and download an existing paid Stable Audio 3 Large job via GET without re-submitting or double-billing (identical PCM; fresh C2PA JUMBF chunk re-signed per GET).",
       "mode": "network-recovery",
       "requires_confirmation": false,
       "auth": "env:STABILITY_API_KEY",

@@ -1,9 +1,9 @@
 # Stable Audio 3 Large REST API
 
 Use this reference for Stability Platform requests to the hosted
-`stable-audio-3` model. It was verified against Stability AI's live OpenAPI
-document on 2026-09-03. Recheck the live schema, pricing, balance, retention,
-and service status immediately before spending credits.
+`stable-audio-3` model. Verified against Stability AI's live API, Docs MCP, and
+paid canary run on 2026-12-03. Recheck the live schema, pricing, balance,
+retention, and service status immediately before spending credits.
 
 ## Safe CLI flow
 
@@ -97,10 +97,18 @@ The result endpoint requires `Accept: audio/*`; format-specific values such as `
 HTTP `202` means the generation remains in progress. HTTP `200` returns the
 audio bytes; preserve `seed`, `finish-reason`, `x-request-id`, and any billed
 credit response headers (`x-credits-used`, `x-credits-billed`,
-`x-credits-remaining`, etc.). The CLI validates the response media type and WAV/MP3 signature before
-writing it. Handle `400`, `403`, `422`, `429`, and `500` explicitly. Do not blindly
-retry paid submissions after an ambiguous network failure because the first job
-may already exist.
+`x-credits-remaining`, etc.) whenever present. As of live verification on
+2026-12-03, `GET /v2beta/audio/results/{id}` returns `x-request-id` and
+`Content-Type` but no billing headers, `seed`, or `finish-reason`; verify spend
+against `GET /v1/user/balance` after allowing ~30-45s for eventual-consistency
+lag. Repeated `large result` GETs of the same `generation_id` spend `0`
+additional credits and return bit-exact identical PCM audio (`data` chunk
+identical), while Stability freshly signs a trailing C2PA JUMBF provenance
+chunk per download (so container-level file SHA-256 changes on each GET). The
+CLI validates the response media type and WAV/MP3 signature before writing it.
+Handle `400`, `403`, `422`, `429`, and `500` explicitly. Do not blindly retry
+paid submissions after an ambiguous network failure because the first job may
+already exist.
 
 ## Stable Audio 3 request schema
 
@@ -117,14 +125,18 @@ may already exist.
 | `strength` | 0-1 for audio-to-audio | 1 |
 | `mask_start`, `mask_end` | inpaint range within the requested duration | 30, 380 upstream |
 
-Live Platform docs (`https://platform.stability.ai/pricing`,
-`https://platform.stability.ai/llms.txt`, and the v2beta API reference verified
-on 2026-12-03) list 8 credits ($0.08) per Stable Audio 3 request, while earlier
-v2beta references listed 26 credits ($0.26). Preflight defaults retain the
-conservative 26-credit ceiling so budgets never silently underestimate spend;
-verify live account pricing and balance before executing. Failed generations are
-described as uncharged, but an interrupted client must not assume a request
-failed merely because the response was lost.
+Live empirical verification on 2026-12-03 confirmed 8 credits ($0.08) per
+successful Stable Audio 3 generation (verified via live account balance delta
+341 -> 333 and Stability Docs MCP "Flat rate of 8 credits per successful
+generation", matching `https://platform.stability.ai/pricing`,
+`https://platform.stability.ai/llms.txt`, and the v2beta API reference), while
+earlier v2beta references listed 26 credits ($0.26). Preflight defaults retain
+the conservative 26-credit ceiling (override with `--credits-per-job 8`) so
+budgets never silently underestimate spend; verify live account pricing and
+balance before executing (allowing ~30-45s for `/v1/user/balance`
+eventual-consistency lag after completion). Failed generations are described as
+uncharged, but an interrupted client must not assume a request failed merely
+because the response was lost.
 
 ## Surface boundary
 

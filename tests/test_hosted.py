@@ -1,9 +1,13 @@
 import io
 import json
 import os
+import stat
+import sys
 import tempfile
+import types
 import unittest
 import urllib.error
+import wave
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -14,8 +18,10 @@ from legends_sa3.hosted import (
     PUBLISHED_REFERENCE_CREDITS,
     HostedAPIError,
     LargeRequest,
+    _is_symlink_or_junction,
     extract_billing_headers,
     poll_large_result,
+    reject_symlink_path,
     submit_large,
     write_public_receipt,
     write_recovery_receipt,
@@ -576,6 +582,89 @@ class HostedLargeTests(unittest.TestCase):
         self.assertIn("billed_credits: 8", stdout)
         self.assertIn("billing_header.x-credits-used: 8", stdout)
         self.assertIn("billing_header.x-credits-remaining: 92", stdout)
+
+    def test_cost_warning_records_empirical_live_api_behaviors(self):
+        plan = LargeRequest(operation="text-to-audio", prompt="Warm dub chords").public_plan()
+        warning = plan["cost_warning"]
+        self.assertIn("8 credits", warning)
+        self.assertIn("26 credits", warning)
+        self.assertIn("/v1/user/balance", warning)
+        self.assertIn("C2PA", warning)
+
+    def test_is_symlink_or_junction_python311_windows_lstat_fallback(self):
+        fake_path = Path("fake-reparse-target")
+        cases = [
+            ("mount_point_junction", 0xA0000003, 0x0410, True),
+            ("ntfs_symlink_tag", 0xA000000C, 0x0410, True),
+            ("zero_tag_reparse_point", 0x00000000, 0x0410, True),
+            ("onedrive_cloud_placeholder", 0x9000001A, 0x0420, False),
+            ("normal_directory", 0x00000000, 0x0010, False),
+        ]
+        for label, reparse_tag, file_attrs, expected in cases:
+            fake_stat = types.SimpleNamespace(
+                st_mode=stat.S_IFDIR,
+                st_reparse_tag=reparse_tag,
+                st_file_attributes=file_attrs,
+            )
+            with self.subTest(case=label), patch.object(
+                Path, "is_symlink", return_value=False
+            ), patch.object(os.path, "isjunction", None, create=True), patch.object(
+                sys, "platform", "win32"
+            ), patch("os.lstat", return_value=fake_stat):
+                self.assertEqual(_is_symlink_or_junction(fake_path), expected)
+
+        with patch.object(Path, "is_symlink", return_value=False), patch.object(
+            os.path, "isjunction", None, create=True
+        ), patch.object(sys, "platform", "linux"):
+            self.assertFalse(_is_symlink_or_junction(fake_path))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows NTFS directory junction test")
+    def test_windows_ntfs_junction_rejected_by_guard_and_cli(self):
+        import _winapi
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            real_dir = root / "real"
+            real_dir.mkdir()
+            wav_path = real_dir / "tone.wav"
+            with wave.open(str(wav_path), "wb") as wav:
+                wav.setnchannels(2)
+                wav.setsampwidth(2)
+                wav.setframerate(8000)
+                wav.writeframes(b"\x00\x01" * 1600)
+
+            junc_dir = root / "junc"
+            _winapi.CreateJunction(str(real_dir), str(junc_dir))
+            try:
+                self.assertFalse(junc_dir.is_symlink())
+                self.assertTrue(_is_symlink_or_junction(junc_dir))
+
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    reject_symlink_path(junc_dir, "input_dir")
+                with self.assertRaisesRegex(ValueError, "parent directory"):
+                    reject_symlink_path(junc_dir / "nested" / "out.wav", "output")
+                with self.assertRaisesRegex(ValueError, "parent directory"):
+                    reject_symlink_path(junc_dir / ".." / "real" / "tone.wav", "traversal")
+                with self.assertRaisesRegex(ValueError, "parent directory"):
+                    reject_symlink_path(real_dir / ".." / "junc" / "tone.wav", "traversal")
+
+                with self.assertRaisesRegex(SystemExit, "symlinked or junctioned"):
+                    main(["analyze", "--input-dir", str(junc_dir), "--pattern", "*.wav"])
+                with self.assertRaisesRegex(SystemExit, "symlinked or junctioned"):
+                    main(
+                        [
+                            "large",
+                            "plan",
+                            "--operation",
+                            "audio-to-audio",
+                            "--prompt",
+                            "test",
+                            "--audio",
+                            str(junc_dir / "tone.wav"),
+                        ]
+                    )
+            finally:
+                os.rmdir(junc_dir)
 
 
 if __name__ == "__main__":

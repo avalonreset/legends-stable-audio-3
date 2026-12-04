@@ -23,12 +23,17 @@ CONSERVATIVE_REFERENCE_CREDITS = REFERENCE_CREDITS
 PUBLISHED_REFERENCE_CREDITS = 8
 PRICING_VERIFIED_DATE = "2026-12-03"
 CREDIT_DISCREPANCY_WARNING = (
-    "Stability AI live pricing (platform.stability.ai/pricing, llms.txt, and v2beta API "
-    f"reference verified {PRICING_VERIFIED_DATE}) lists {PUBLISHED_REFERENCE_CREDITS} credits "
-    "($0.08) per Stable Audio 3 generation, while earlier v2beta references listed "
+    "Stability AI live pricing (platform.stability.ai/pricing, llms.txt, v2beta API "
+    f"reference, Stability Docs MCP, and live {PRICING_VERIFIED_DATE} canary balance-delta "
+    f"verification) confirms {PUBLISHED_REFERENCE_CREDITS} credits ($0.08) per successful "
+    "Stable Audio 3 generation, while earlier v2beta references listed "
     f"{CONSERVATIVE_REFERENCE_CREDITS} credits ($0.26). Preflight estimators default to the "
-    f"conservative {CONSERVATIVE_REFERENCE_CREDITS}-credit ceiling so budgets never silently "
-    "underestimate spend; verify live pricing, account balance, and credit pool before executing."
+    f"conservative {CONSERVATIVE_REFERENCE_CREDITS}-credit ceiling (override with "
+    f"--credits-per-job {PUBLISHED_REFERENCE_CREDITS}) so budgets never silently underestimate "
+    "spend. Note: GET /v2beta/audio/results/{id} returns no billing headers, "
+    "GET /v1/user/balance has ~30-45s eventual-consistency lag after completion, and repeated "
+    "result GETs return bit-exact identical PCM audio with a freshly signed C2PA JUMBF chunk "
+    "per download (container SHA-256 changes per GET)."
 )
 OPERATIONS = ("text-to-audio", "audio-to-audio", "inpaint")
 GENERATION_ID = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -37,6 +42,9 @@ MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_JSON_RESPONSE_BYTES = 1 * 1024 * 1024
 MAX_AUDIO_RESPONSE_BYTES = 250 * 1024 * 1024
 _MACOS_SYSTEM_SYMLINKS = {Path("/var"), Path("/tmp"), Path("/etc")}
+_IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+_IO_REPARSE_TAG_SYMLINK = 0xA000000C
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 _BILLING_HEADER_RE = re.compile(
     r"^(?:x-)?(?:stability-)?(?:billed-|used-|remaining-|cost-)?credits?(?:-[a-z0-9-]+)?$"
 )
@@ -58,20 +66,70 @@ class HostedAPIError(RuntimeError):
     pass
 
 
-def reject_symlink_path(path: Path, label: str = "path") -> None:
-    """Refuse symlinked files or non-system parent directories before resolving."""
-    expanded = path.expanduser()
-    if expanded.is_symlink():
-        raise ValueError(f"Refusing symlinked {label}: {path}")
-    current = expanded.parent
+def _is_symlink_or_junction(path: Path) -> bool:
+    """Return True if path is a symlink or Windows NTFS directory junction.
+
+    Checks ``Path.is_symlink()`` and Python 3.12+ ``os.path.isjunction()``, with an
+    ``os.lstat()`` reparse-point fallback for Windows Python 3.11 that avoids
+    false positives on OneDrive/cloud placeholders (for example tag ``0x9000001A``).
+    """
+    try:
+        if path.is_symlink():
+            return True
+    except OSError:
+        return False
+    isjunction = getattr(os.path, "isjunction", None)
+    if isjunction is not None:
+        try:
+            if isjunction(path):
+                return True
+        except OSError:
+            pass
+        return False
+    if sys.platform != "win32":
+        return False
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    reparse_tag = getattr(st, "st_reparse_tag", 0)
+    if reparse_tag in (_IO_REPARSE_TAG_MOUNT_POINT, _IO_REPARSE_TAG_SYMLINK):
+        return True
+    file_attrs = getattr(st, "st_file_attributes", 0)
+    return reparse_tag == 0 and bool(file_attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _check_symlink_or_junction_chain(candidate: Path, *, original: Path, label: str) -> None:
+    if _is_symlink_or_junction(candidate):
+        raise ValueError(f"Refusing symlinked or junctioned {label}: {original}")
+    current = candidate.parent
     while True:
-        if current.is_symlink():
+        if _is_symlink_or_junction(current):
             if sys.platform == "darwin" and current in _MACOS_SYSTEM_SYMLINKS:
                 break
-            raise ValueError(f"Refusing symlinked parent directory for {label}: {current}")
+            raise ValueError(
+                f"Refusing symlinked or junctioned parent directory for {label}: {current}"
+            )
         if current.parent == current:
             break
         current = current.parent
+
+
+def reject_symlink_path(path: Path, label: str = "path") -> None:
+    """Refuse symlinked or junctioned files and non-system parent directories before resolving."""
+    expanded = path.expanduser()
+    if expanded.is_absolute():
+        anchored = expanded
+    elif expanded.drive:
+        _check_symlink_or_junction_chain(expanded, original=path, label=label)
+        anchored = Path(os.path.abspath(expanded))
+    else:
+        anchored = Path(os.getcwd()) / expanded
+    _check_symlink_or_junction_chain(anchored, original=path, label=label)
+    if ".." in anchored.parts:
+        normalized = Path(os.path.normpath(anchored))
+        if normalized != anchored:
+            _check_symlink_or_junction_chain(normalized, original=path, label=label)
 
 
 def _safe_multipart_filename(name: str) -> str:

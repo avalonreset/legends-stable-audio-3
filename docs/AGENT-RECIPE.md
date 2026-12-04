@@ -51,12 +51,16 @@ legends-sa3 download-model --list-models --json
 | `legends-sa3 skill validate [--path <dir>]` | Validate the bundled or supplied skill reference bundle | Read-only |
 | `legends-sa3 skill install --target <dir>` | Copy the bundled operating reference library (`RECIPE.md` + `references/`) into an explicit target | Writes `<target>/legends-stable-audio-3` |
 
-## 3. Hosted Large Pricing Discrepancy & Preflight Guardrails
+## 3. Hosted Large Pricing & Live API Empirical Verification
 
-- **Live observed pricing (2026-12-03):** `https://platform.stability.ai/pricing` (`dateModified: 2026-11-16`), `https://platform.stability.ai/llms.txt`, and `https://docs.stability.ai/api-reference/stable-audio/{text-to-audio,audio-to-audio,inpaint}.md` currently list **8 credits ($0.08)** per successful Stable Audio 3 generation (`1 credit = $0.01`).
+- **Live empirical verification (2026-12-03):** A live Stability Platform Stable Audio 3 generation debited **8 credits ($0.08)** (confirmed via live account balance delta `341 -> 333`), matching Stability Docs MCP (`"Flat rate of 8 credits per successful generation"`), `https://platform.stability.ai/pricing` (`dateModified: 2026-11-16`), `https://platform.stability.ai/llms.txt`, and `https://docs.stability.ai/api-reference/stable-audio/{text-to-audio,audio-to-audio,inpaint}.md` (`1 credit = $0.01`).
 - **Historical / prior v2beta discrepancy:** Earlier Stability Platform v2beta references and cached `llms.txt` snapshots listed **26 credits ($0.26)** per generation (a 3.25x spread).
-- **Conservative preflight policy:** `hosted.py`, `production.py`, `legends-sa3 large plan`, and `legends-sa3 production-plan` keep **26 credits** as the default conservative budget ceiling (`REFERENCE_CREDITS = 26`) while also exposing `published_reference_credits: 8` and `--credits-per-job` override support so preflight checks never silently underestimate spend.
-- **Live confirmation and header reporting:** Always check the live Stability Platform pricing page and your account balance before passing `--confirmed-live-credits <n> --confirm-paid` to `legends-sa3 large generate`. When the live API returns credit or billing headers on result retrieval, `legends-sa3 large generate` and `large result` print them (`billed_credits`, `billing_header.<name>`) and preserve them in the JSON receipt.
+- **Conservative preflight policy:** `hosted.py`, `production.py`, `legends-sa3 large plan`, and `legends-sa3 production-plan` keep **26 credits** as the default conservative budget ceiling (`REFERENCE_CREDITS = 26`, `CONSERVATIVE_REFERENCE_CREDITS = 26`) while exposing `published_reference_credits: 8` (`PUBLISHED_REFERENCE_CREDITS = 8`) and `--credits-per-job` override support so preflight checks never silently underestimate spend.
+- **Live API balance lag, billing headers, and C2PA re-signing (observed 2026-12-03):**
+  - `GET /v2beta/audio/results/{id}` currently returns **no billing headers** (`x-credits-*`, `content-cost`, `seed`, `finish-reason`), though `legends-sa3 large generate` and `large result` still extract, print, and record them in JSON receipts whenever returned.
+  - `GET /v1/user/balance` exhibits **~30-45s eventual-consistency lag** after generation completion; wait before reconciling post-run balance deltas.
+  - Repeated `legends-sa3 large result --generation-id <id>` GETs cost **0 additional credits** and return **bit-exact identical PCM audio** (`data` chunk identical), while Stability freshly signs a trailing **C2PA JUMBF** provenance chunk per download, so container-level file SHA-256 changes on each GET.
+- **Live confirmation gate:** Always check live pricing and your account balance before passing `--confirmed-live-credits <n> --confirm-paid` to `legends-sa3 large generate`.
 
 ## 4. Pinned Hugging Face Model Registry
 

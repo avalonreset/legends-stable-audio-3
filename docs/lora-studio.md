@@ -21,9 +21,11 @@ Clone and verify the Underfit checkout:
 legends-sa3 lora-studio install
 ```
 
-This creates `.legends/lora-studio/underfit` by default. It verifies that the
-checkout origin is `https://github.com/dada-bots/underfit`, checks out the
-reviewed immutable commit
+This creates `.legends/lora-studio/underfit` by default. It configures
+repo-local `core.autocrlf=false` (and passes `-c core.autocrlf=false` on fetch
+and checkout) so `LICENSE`, `install.sh`, and `run.sh` stay pure LF on Windows,
+verifies that the checkout origin is `https://github.com/dada-bots/underfit`,
+checks out the reviewed immutable commit
 `3cb098f6b402940a09bf950c934d8b2a1e250f9f`, and verifies its exact commit,
 required files, and MIT license SHA-256 before use. This reviewed pin includes
 DoRA row-norm bake-on-save (`save_lora_step`) and the Stable Audio 3 Gradio

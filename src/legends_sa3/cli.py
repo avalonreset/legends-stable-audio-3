@@ -16,6 +16,7 @@ from .hosted import (
     REFERENCE_CREDITS,
     HostedAPIError,
     LargeRequest,
+    _is_symlink_or_junction,
     poll_large_result,
     reject_symlink_path,
     submit_large,
@@ -298,8 +299,8 @@ def _collect_safe_tracks(
     base = input_dir.resolve()
     tracks: list[Path] = []
     for candidate in sorted(input_dir.glob(pattern)):
-        if candidate.is_symlink():
-            raise ValueError(f"Refusing symlinked track in {input_dir}: {candidate}")
+        if _is_symlink_or_junction(candidate):
+            raise ValueError(f"Refusing symlinked or junctioned track in {input_dir}: {candidate}")
         resolved = candidate.resolve()
         if not resolved.is_relative_to(base):
             raise ValueError(f"Track escapes input_dir ({base}): {candidate}")
@@ -423,6 +424,11 @@ def cmd_generate(args: argparse.Namespace) -> int:
     overwrite = bool(getattr(args, "overwrite", False))
     try:
         reject_symlink_path(output, "output")
+        reject_symlink_path(Path(args.model_dir), "model_dir")
+        if args.stable_audio_repo:
+            reject_symlink_path(Path(args.stable_audio_repo), "stable_audio_repo")
+        for lora_path in args.lora_ckpt_paths or []:
+            reject_symlink_path(Path(lora_path), "lora_ckpt_path")
     except ValueError as error:
         raise SystemExit(str(error)) from error
     track_seconds = args.track_seconds
@@ -598,7 +604,10 @@ def _print_billing_summary(result: dict[str, object]) -> None:
         for key, value in sorted(headers.items()):
             print(f"billing_header.{key}: {value}")
     if billed is None and not headers:
-        print("billed_credits: not returned in API headers (verify live Stability account balance)")
+        print(
+            "billed_credits: not returned in API headers "
+            "(verify live Stability account balance; /v1/user/balance has ~30-45s eventual-consistency lag)"
+        )
 
 
 def cmd_large_plan(args: argparse.Namespace) -> int:
@@ -636,7 +645,7 @@ def cmd_large_generate(args: argparse.Namespace) -> int:
         raise SystemExit(str(error)) from error
     print(f"confirmed_live_credits: {args.confirmed_live_credits}")
     print(
-        f"pricing_reference: published={PUBLISHED_REFERENCE_CREDITS} credits, "
+        f"pricing_reference: published={PUBLISHED_REFERENCE_CREDITS} credits (live-verified 2026-12-03), "
         f"conservative_ceiling={CONSERVATIVE_REFERENCE_CREDITS} credits"
     )
     print(f"endpoint: {request.endpoint}")

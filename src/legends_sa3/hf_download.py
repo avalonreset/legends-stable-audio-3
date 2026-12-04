@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .hosted import reject_symlink_path
+from .hosted import _is_symlink_or_junction, reject_symlink_path
 
 SA3_STANDARD_ALLOW_PATTERNS: tuple[str, ...] = (
     "model_config.json",
@@ -247,6 +248,24 @@ def _validate_commit_sha(revision: str) -> str:
     return cleaned
 
 
+def _reject_downloaded_symlinks(output: Path) -> None:
+    """Refuse symlinks and Windows NTFS junctions anywhere in the downloaded model tree."""
+    for dirpath, dirnames, filenames in os.walk(output, topdown=True, followlinks=False):
+        base = Path(dirpath)
+        for name in dirnames:
+            candidate = base / name
+            if _is_symlink_or_junction(candidate):
+                raise ValueError(
+                    f"Refusing symlinked or junctioned downloaded directory: {candidate}"
+                )
+        for name in filenames:
+            candidate = base / name
+            if _is_symlink_or_junction(candidate):
+                raise ValueError(
+                    f"Refusing symlinked or junctioned downloaded file: {candidate}"
+                )
+
+
 def download_model(model: str, output: Path, *, revision: str | None = None) -> Path:
     """Download allowlisted Stability AI model files at a pinned 40-char commit SHA."""
     try:
@@ -275,14 +294,12 @@ def download_model(model: str, output: Path, *, revision: str | None = None) -> 
         ignore_patterns=[*FORBIDDEN_WEIGHT_PATTERNS, *FORBIDDEN_BINARY_PATTERNS],
     )
 
-    for downloaded in output.rglob("*"):
-        if downloaded.is_symlink():
-            raise ValueError(f"Refusing symlinked downloaded file: {downloaded}")
+    _reject_downloaded_symlinks(output)
 
     if spec.has_model_config:
         config_path = output / "model_config.json"
-        if config_path.is_symlink():
-            raise ValueError(f"Refusing symlinked model_config.json in {output}")
+        if _is_symlink_or_junction(config_path):
+            raise ValueError(f"Refusing symlinked or junctioned model_config.json in {output}")
         if not config_path.is_file():
             raise FileNotFoundError(f"Downloaded bundle is missing model_config.json in {output}")
         if config_path.stat().st_size > MAX_CONFIG_BYTES:
@@ -291,9 +308,9 @@ def download_model(model: str, output: Path, *, revision: str | None = None) -> 
 
         if spec.has_t5gemma:
             conditioner_dir = output / "t5gemma-b-b-ul2"
-            if conditioner_dir.is_symlink():
+            if _is_symlink_or_junction(conditioner_dir):
                 raise ValueError(
-                    f"Refusing symlinked model_config.json or conditioner directory in {output}"
+                    f"Refusing symlinked or junctioned model_config.json or conditioner directory in {output}"
                 )
             conditioners = config.get("model", {}).get("conditioning", {}).get("configs", [])
             for conditioner in conditioners:

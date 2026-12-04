@@ -39,6 +39,10 @@ class MetadataTests(unittest.TestCase):
             PUBLISHED_REFERENCE_CREDITS,
         )
         self.assertEqual(
+            routes["pricing_model"]["hosted_large_live_verified_credits"],
+            PUBLISHED_REFERENCE_CREDITS,
+        )
+        self.assertEqual(
             routes["pricing_model"]["hosted_large_conservative_credits"],
             CONSERVATIVE_REFERENCE_CREDITS,
         )

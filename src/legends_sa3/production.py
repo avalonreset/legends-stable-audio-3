@@ -16,6 +16,8 @@ from .hosted import (
     PRICING_VERIFIED_DATE,
     PUBLISHED_REFERENCE_CREDITS,
     REFERENCE_CREDITS,
+    _is_symlink_or_junction,
+    reject_symlink_path,
 )
 from .mixer import decode_audio, write_audio
 
@@ -132,7 +134,7 @@ def blend(
 def _has_symlink_in_relative_chain(base: Path, candidate: Path) -> bool:
     current = candidate
     while True:
-        if current.is_symlink():
+        if _is_symlink_or_junction(current):
             return True
         if current == base or current.parent == current:
             break
@@ -146,8 +148,7 @@ def _resolve_arrangement_tracks(
     *,
     allow_external_sources: bool = False,
 ) -> list[Path]:
-    if base.is_symlink():
-        raise ValueError(f"Refusing symlinked arrangement base directory: {base}")
+    reject_symlink_path(base, "arrangement base directory")
     base_resolved = base.resolve()
     raw_tracks = document.get("tracks", [])
     if not isinstance(raw_tracks, list) or not raw_tracks:
@@ -161,8 +162,13 @@ def _resolve_arrangement_tracks(
         raw_source = str(entry["source"])
         source_path = Path(raw_source)
         candidate = source_path if source_path.is_absolute() else (base / source_path)
-        if source_path.is_symlink() or candidate.is_symlink() or _has_symlink_in_relative_chain(base, candidate):
-            raise ValueError(f"Refusing symlinked track source: {raw_source}")
+        if (
+            _is_symlink_or_junction(source_path)
+            or _is_symlink_or_junction(candidate)
+            or _has_symlink_in_relative_chain(base, candidate)
+        ):
+            raise ValueError(f"Refusing symlinked or junctioned track source: {raw_source}")
+        reject_symlink_path(candidate, "track source")
         resolved = candidate.resolve()
         if not allow_external_sources and not resolved.is_relative_to(base_resolved):
             raise ValueError(
@@ -190,11 +196,9 @@ def render_arrangement(
     """
     if output.suffix.lower() != ".wav":
         raise ValueError("arrange renders WAV; master and encode delivery formats afterward")
-    if output.is_symlink() or output.parent.is_symlink():
-        raise ValueError("Refusing symlinked arrangement output path")
+    reject_symlink_path(output, "arrangement output path")
     manifest_path = output.with_suffix(".arrangement.json")
-    if manifest_path.is_symlink():
-        raise ValueError("Refusing symlinked arrangement receipt path")
+    reject_symlink_path(manifest_path, "arrangement receipt path")
     if (output.exists() or manifest_path.exists()) and not overwrite:
         raise FileExistsError("output or arrangement receipt already exists; pass --overwrite to replace")
     paths = _resolve_arrangement_tracks(
