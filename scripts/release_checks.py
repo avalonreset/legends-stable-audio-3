@@ -22,6 +22,30 @@ FORBIDDEN_RELEASE_SUFFIXES = {
     ".safetensors",
     ".wav",
 }
+TEXT_LINE_ENDING_SUFFIXES = {
+    ".py",
+    ".md",
+    ".toml",
+    ".json",
+    ".yml",
+    ".yaml",
+    ".cff",
+    ".txt",
+    ".in",
+    ".cfg",
+    ".ini",
+    ".svg",
+    ".lock",
+}
+TEXT_LINE_ENDING_NAMES = {
+    "LICENSE",
+    "NOTICE",
+    ".gitattributes",
+    ".gitignore",
+    ".legends-module",
+    ".legends-router-pin",
+    ".env.example",
+}
 FALLBACK_EXCLUDED_PARTS = {
     ".git",
     ".legends",
@@ -174,8 +198,14 @@ def validate_tree(root: Path = ROOT) -> list[str]:
         path = root / relative
         if not path.is_file():
             continue
+        raw_bytes = path.read_bytes()
+        if (
+            relative.suffix.lower() in TEXT_LINE_ENDING_SUFFIXES
+            or relative.name in TEXT_LINE_ENDING_NAMES
+        ) and b"\r" in raw_bytes:
+            errors.append(f"{relative.as_posix()}: contains CR/CRLF line endings")
         try:
-            content = path.read_text(encoding="utf-8")
+            content = raw_bytes.decode("utf-8")
         except UnicodeDecodeError:
             continue
         if any(pattern.search(content) for pattern in SECRET_PATTERNS):
@@ -214,6 +244,25 @@ def archive_members(path: Path) -> list[str]:
         return archive.getnames()
 
 
+def _archive_file_contents(path: Path) -> list[tuple[str, bytes]]:
+    entries: list[tuple[str, bytes]] = []
+    if path.suffix == ".whl":
+        with zipfile.ZipFile(path) as archive:
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                entries.append((info.filename.replace("\\", "/"), archive.read(info)))
+    else:
+        with tarfile.open(path, "r:gz") as archive:
+            for info in archive.getmembers():
+                if not info.isfile():
+                    continue
+                extracted = archive.extractfile(info)
+                if extracted is not None:
+                    entries.append((info.name.replace("\\", "/"), extracted.read()))
+    return entries
+
+
 def validate_archive(path: Path) -> list[str]:
     errors: list[str] = []
     members = [member.replace("\\", "/") for member in archive_members(path)]
@@ -225,6 +274,20 @@ def validate_archive(path: Path) -> list[str]:
         if any(part in {"models", "output", "runs", ".legends", ".git"} for part in Path(member).parts):
             errors.append(f"{path.name}: forbidden path {member}")
 
+    for member, raw_bytes in _archive_file_contents(path):
+        member_path = Path(member)
+        parts = member_path.parts
+        in_metadata = any(part.endswith((".dist-info", ".egg-info")) for part in parts)
+        if in_metadata and "licenses" not in parts:
+            continue
+        if path.name.endswith(".tar.gz") and len(parts) == 2 and parts[1] == "setup.cfg":
+            continue
+        if (
+            member_path.suffix.lower() in TEXT_LINE_ENDING_SUFFIXES
+            or member_path.name in TEXT_LINE_ENDING_NAMES
+        ) and b"\r" in raw_bytes:
+            errors.append(f"{path.name}: CR/CRLF line ending found in {member}")
+
     required_suffixes = ["/license", "/notice", "/third_party_notices.md"]
     if path.suffix == ".whl":
         required_suffixes.extend(
@@ -234,6 +297,7 @@ def validate_archive(path: Path) -> list[str]:
                 "legends_sa3/_bundled_skill/legends-stable-audio-3/references/licensing-and-dependencies.md",
                 "legends_sa3/_bundled_skill/legends-stable-audio-3/references/large-api.md",
                 "legends_sa3/_bundled_skill/legends-stable-audio-3/references/prompt-mastery.md",
+                "legends_sa3/_bundled_skill/legends-stable-audio-3/references/production.md",
                 "legends_sa3/_bundled_skill/legends-stable-audio-3/references/surfaces-and-receipts.md",
                 "legends_sa3/_bundled_skill/legends-stable-audio-3/references/mixing-and-adapters.md",
                 "legends_sa3/_bundled_skill/legends-stable-audio-3/references/mastery-eval.md",
@@ -243,13 +307,16 @@ def validate_archive(path: Path) -> list[str]:
         required_suffixes.extend(
             [
                 "/agents.md",
+                "/routes.json",
                 "/skills/cto-legends/skill.md",
                 "/.legends-module",
+                "/.legends-router-pin",
                 "/src/legends_sa3/_bundled_skill/legends-stable-audio-3/recipe.md",
                 "/src/legends_sa3/_bundled_skill/legends-stable-audio-3/agents/openai.yaml",
                 "/src/legends_sa3/_bundled_skill/legends-stable-audio-3/references/licensing-and-dependencies.md",
                 "/src/legends_sa3/_bundled_skill/legends-stable-audio-3/references/large-api.md",
                 "/src/legends_sa3/_bundled_skill/legends-stable-audio-3/references/prompt-mastery.md",
+                "/src/legends_sa3/_bundled_skill/legends-stable-audio-3/references/production.md",
                 "/src/legends_sa3/_bundled_skill/legends-stable-audio-3/references/surfaces-and-receipts.md",
                 "/src/legends_sa3/_bundled_skill/legends-stable-audio-3/references/mixing-and-adapters.md",
                 "/src/legends_sa3/_bundled_skill/legends-stable-audio-3/references/mastery-eval.md",

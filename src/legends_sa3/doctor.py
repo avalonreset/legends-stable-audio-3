@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import importlib.util
 import platform
-import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from ._runtime import require_executable, resolve_executable
 from .hosted import _is_symlink_or_junction, reject_symlink_path
 
 
@@ -50,8 +50,8 @@ def run_doctor() -> DoctorReport:
         platform=platform.system().lower(),
         architecture=platform.machine().lower(),
         python=platform.python_version(),
-        ffmpeg=shutil.which("ffmpeg") is not None,
-        ffprobe=shutil.which("ffprobe") is not None,
+        ffmpeg=resolve_executable("ffmpeg") is not None,
+        ffprobe=resolve_executable("ffprobe") is not None,
         torch=torch_ok,
         cuda=cuda_ok,
         mps=mps_ok,
@@ -89,9 +89,10 @@ def assert_model_dir(model_dir: Path) -> None:
 def ffprobe_duration(path: Path, *, timeout: float = 60.0) -> float:
     reject_symlink_path(path, "audio path")
     resolved = path.resolve()
+    ffprobe = require_executable("ffprobe")
     proc = subprocess.run(
         [
-            "ffprobe",
+            ffprobe,
             "-hide_banner",
             "-v",
             "error",

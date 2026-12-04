@@ -666,6 +666,122 @@ class HostedLargeTests(unittest.TestCase):
             finally:
                 os.rmdir(junc_dir)
 
+    def test_api_key_normalization_and_scrubbing_prevent_secret_leakage(self):
+        from legends_sa3.hosted import _api_error, _network_error, _normalize_api_key
+
+        self.assertEqual(
+            _normalize_api_key("  demo-valid-token-999\r\n"),
+            "demo-valid-token-999",
+        )
+
+        bad_keys = [
+            ("embedded_newline", "demo-SUPERSECRET-123\nX-Evil: 1"),
+            ("embedded_cr", "demo-SUPERSECRET-456\rX-Evil: 1"),
+            ("embedded_space", "demo-SUPERSECRET 789"),
+            ("non_ascii", "demo-SUPERSECRET-\u201cquote"),
+            ("control_char", "demo-SUPERSECRET-\x07bell"),
+            ("del_char", "demo-SUPERSECRET-\x7fdel"),
+        ]
+        request = LargeRequest(operation="text-to-audio", prompt="test", duration=10)
+        for label, secret in bad_keys:
+            with self.subTest(case=label):
+                with self.assertRaises(ValueError) as ctx:
+                    _normalize_api_key(secret)
+                self.assertNotIn("SUPERSECRET", str(ctx.exception))
+
+                with patch("legends_sa3.hosted._open_url") as open_url:
+                    with self.assertRaises(ValueError) as sub_ctx:
+                        submit_large(request, secret)
+                    self.assertNotIn("SUPERSECRET", str(sub_ctx.exception))
+                    with tempfile.TemporaryDirectory() as temp:
+                        with self.assertRaises(ValueError) as poll_ctx:
+                            poll_large_result(
+                                "gen-1", secret, Path(temp) / "out.wav", output_format="wav"
+                            )
+                        self.assertNotIn("SUPERSECRET", str(poll_ctx.exception))
+                    open_url.assert_not_called()
+
+                with tempfile.TemporaryDirectory() as temp, patch.dict(
+                    os.environ, {"STABILITY_API_KEY": secret}
+                ):
+                    with self.assertRaises(SystemExit) as cli_ctx:
+                        main(
+                            [
+                                "large",
+                                "generate",
+                                "--prompt",
+                                "test",
+                                "--output",
+                                str(Path(temp) / "out.wav"),
+                                "--confirmed-live-credits",
+                                "8",
+                                "--confirm-paid",
+                            ]
+                        )
+                    self.assertNotIn("SUPERSECRET", str(cli_ctx.exception))
+
+        # Trailing newline is stripped before header construction, so it never crashes http.client.
+        captured_headers = []
+
+        def capture_open(req, timeout):
+            captured_headers.append(req.get_header("Authorization"))
+            return FakeResponse(202, b'{"id":"gen-clean"}', {"Content-Type": "application/json"})
+
+        with patch("legends_sa3.hosted._open_url", side_effect=capture_open):
+            gen_id = submit_large(request, "demo-clean-trailing\r\n")
+        self.assertEqual(gen_id, "gen-clean")
+        self.assertEqual(captured_headers, ["Bearer demo-clean-trailing"])
+
+        # Defense-in-depth scrubbing in _api_error and _network_error.
+        secret_token = "demo-LEAKTEST-987654321"
+        http_err = urllib.error.HTTPError(
+            "https://api.stability.ai/v2beta/audio",
+            401,
+            "Unauthorized",
+            {},
+            io.BytesIO(f"Invalid Authorization: Bearer {secret_token}".encode("utf-8")),
+        )
+        scrubbed_api = _api_error(http_err, secret=secret_token)
+        self.assertNotIn(secret_token, str(scrubbed_api))
+        self.assertIn("[REDACTED]", str(scrubbed_api))
+
+        scrubbed_net = _network_error(
+            urllib.error.URLError(f"proxy rejected Bearer {secret_token}"),
+            submission=True,
+            secret=secret_token,
+        )
+        self.assertNotIn(secret_token, str(scrubbed_net))
+        self.assertIn("[REDACTED]", str(scrubbed_net))
+
+    def test_poll_large_result_rechecks_symlink_after_poll_window(self):
+        pending = FakeResponse(202, b'{"status":"in-progress"}', {"Content-Type": "application/json"})
+        finished = FakeResponse(200, b"RIFF\x04\x00\x00\x00WAVEdata", {"Content-Type": "audio/wav"})
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / "result.wav"
+            poisoned = {"active": False}
+
+            def poison_during_sleep(_seconds):
+                poisoned["active"] = True
+
+            def fake_is_link(path: Path) -> bool:
+                return poisoned["active"] and Path(path).name == "result.wav"
+
+            with patch("legends_sa3.hosted._open_url", side_effect=[pending, finished]), patch(
+                "legends_sa3.hosted._is_symlink_or_junction", side_effect=fake_is_link
+            ):
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    poll_large_result(
+                        "gen-toctou",
+                        "secret-key",
+                        output,
+                        output_format="wav",
+                        poll_interval=0,
+                        sleep=poison_during_sleep,
+                    )
+            self.assertFalse(output.exists())
+            self.assertEqual(list(root.glob("*.tmp")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

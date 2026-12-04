@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
+import os
 import subprocess
 import uuid
 from pathlib import Path
 
 import numpy as np
 
+from ._runtime import require_executable, write_json_atomic
 from .hosted import (
     CONSERVATIVE_REFERENCE_CREDITS,
     CREDIT_DISCREPANCY_WARNING,
@@ -30,6 +31,10 @@ def _number(value: object, name: str, minimum: float = 0) -> float:
     return float(value)
 
 
+def _clean_credit(value: float) -> int | float:
+    return int(value) if value.is_integer() else value
+
+
 def plan_production(
     *, minutes: float, song_seconds: float = 380, overlap_estimate: float = 12,
     runtime_intent: str = "approximate", credits_per_job: float = REFERENCE_CREDITS,
@@ -39,6 +44,8 @@ def plan_production(
     duration = _number(song_seconds, "song_seconds", 1)
     overlap = _number(overlap_estimate, "overlap_estimate")
     cost = _number(credits_per_job, "credits_per_job")
+    if cost <= 0:
+        raise ValueError("credits_per_job must be greater than zero")
     if duration > 380 or overlap >= duration:
         raise ValueError("song_seconds must be <= 380 and overlap must be shorter")
     if runtime_intent not in ("approximate", "minimum", "exact"):
@@ -50,8 +57,8 @@ def plan_production(
         "target_seconds": target, "runtime_intent": runtime_intent,
         "overlap_estimate_seconds": overlap,
         "estimated_mix_seconds": count * duration - (count - 1) * overlap,
-        "credits_per_job": cost,
-        "estimated_credits": count * cost,
+        "credits_per_job": _clean_credit(cost),
+        "estimated_credits": _clean_credit(count * cost),
         "published_reference_credits": PUBLISHED_REFERENCE_CREDITS,
         "conservative_reference_credits": CONSERVATIVE_REFERENCE_CREDITS,
         "estimated_credits_at_published_rate": count * PUBLISHED_REFERENCE_CREDITS,
@@ -209,8 +216,9 @@ def render_arrangement(
     joins = document.get("transitions", [])
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(f"{output.stem}.{uuid.uuid4().hex}.tmp.wav")
+    ffmpeg = require_executable("ffmpeg")
     encoder = subprocess.Popen([
-        "ffmpeg", "-v", "error", "-nostdin", "-f", "f32le", "-ar", str(rate),
+        ffmpeg, "-v", "error", "-nostdin", "-f", "f32le", "-ar", str(rate),
         "-ac", "2", "-i", "-", "-c:a", "pcm_f32le", "--", str(temporary.resolve()),
     ], stdin=subprocess.PIPE)
     tail = None
@@ -260,9 +268,11 @@ def render_arrangement(
         encoder.stdin.close()
         if encoder.wait(timeout=300) != 0:
             raise RuntimeError("arrangement encoder failed")
-        if output.exists() and not overwrite:
-            raise FileExistsError("output created concurrently; pass --overwrite to replace")
-        temporary.replace(output)
+        reject_symlink_path(output, "arrangement output path")
+        reject_symlink_path(manifest_path, "arrangement receipt path")
+        if (output.exists() or manifest_path.exists()) and not overwrite:
+            raise FileExistsError("output or arrangement receipt created concurrently; pass --overwrite to replace")
+        os.replace(temporary, output)
     except BaseException:
         if encoder.poll() is None:
             encoder.kill()
@@ -277,5 +287,5 @@ def render_arrangement(
         "needs_mastering": True,
         "listening_review": document.get("listening_review", "unreviewed"),
     }
-    manifest_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    write_json_atomic(manifest_path, receipt, overwrite=overwrite, label="arrangement receipt")
     return receipt

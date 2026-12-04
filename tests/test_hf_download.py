@@ -133,8 +133,13 @@ class ModelDownloadTests(unittest.TestCase):
         self.assertEqual(calls[0]["revision"], DEFAULT_MODEL_REVISIONS["medium"])
         self.assertIs(calls[0]["token"], True)
         self.assertIn("*.ckpt", calls[0]["ignore_patterns"])
+        self.assertIn("*.pickle", calls[0]["ignore_patterns"])
         self.assertIn("*.pkl", calls[0]["ignore_patterns"])
         self.assertIn("*.so", calls[0]["ignore_patterns"])
+        self.assertIn("*.so.*", calls[0]["ignore_patterns"])
+        self.assertIn("*.pyd", calls[0]["ignore_patterns"])
+        self.assertIn("*.exe", calls[0]["ignore_patterns"])
+        self.assertIn("*.py", calls[0]["ignore_patterns"])
 
     def test_huggingface_hub_2x_strict_snapshot_download_signature_for_all_models(self):
         """Enforce exact huggingface_hub 2.x snapshot_download kwargs (no removed 0.x/1.x kwargs)."""
@@ -307,6 +312,107 @@ class ModelDownloadTests(unittest.TestCase):
             finally:
                 if nested_junc.exists() or os.path.isjunction(nested_junc):
                     os.rmdir(nested_junc)
+
+    def test_download_rejects_preexisting_symlink_before_snapshot_download(self):
+        calls = []
+        fake_hub = types.SimpleNamespace(snapshot_download=lambda **kw: calls.append(kw))
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            sys.modules, {"huggingface_hub": fake_hub}
+        ):
+            dest = Path(temp) / "existing-model"
+            nested = dest / "t5gemma-b-b-ul2"
+            nested.mkdir(parents=True)
+            with patch(
+                "legends_sa3.hf_download._is_symlink_or_junction",
+                side_effect=lambda p: Path(p) == nested,
+            ):
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned downloaded directory"):
+                    download_model("medium", dest)
+            self.assertEqual(calls, [])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows NTFS pre-download junction clobber test")
+    def test_download_rejects_preexisting_windows_junction_before_snapshot_download(self):
+        import _winapi
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            victim = root / "victim"
+            victim.mkdir()
+            sentinel = victim / "keep.txt"
+            sentinel.write_text("untouched", encoding="utf-8")
+
+            dest = root / "model-dir"
+            dest.mkdir()
+            pre_junc = dest / "t5gemma-b-b-ul2"
+            _winapi.CreateJunction(str(victim), str(pre_junc))
+            calls = []
+            fake_hub = types.SimpleNamespace(snapshot_download=lambda **kw: calls.append(kw))
+            try:
+                with patch.dict(sys.modules, {"huggingface_hub": fake_hub}):
+                    with self.assertRaisesRegex(ValueError, "symlinked or junctioned downloaded directory"):
+                        download_model("medium", dest)
+                self.assertEqual(calls, [])
+                self.assertEqual(sentinel.read_text(encoding="utf-8"), "untouched")
+            finally:
+                os.rmdir(pre_junc)
+
+    def test_sa3_runner_records_model_dir_name_instead_of_hardcoded_medium(self):
+        from legends_sa3.sa3_runner import generate_track_batch
+
+        class FakeTensor:
+            def to(self, _dtype):
+                return self
+
+            def clamp(self, _lo, _hi):
+                return self
+
+            def cpu(self):
+                return self
+
+            def __getitem__(self, _idx):
+                return self
+
+        class FakeModel:
+            model = types.SimpleNamespace(sample_rate=44100)
+            model_config = {"sample_size": 441000}
+
+            def generate(self, **_kwargs):
+                return FakeTensor()
+
+        fake_torch = types.SimpleNamespace(float32="float32")
+        fake_torchaudio = types.SimpleNamespace(
+            save=lambda path, _data, _sr: Path(path).write_bytes(b"RIFFfake")
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            model_dir = root / "stable-audio-3-small-music"
+            model_dir.mkdir()
+            out_dir = root / "out"
+            with patch(
+                "legends_sa3.sa3_runner.load_model",
+                return_value=(FakeModel(), fake_torch, fake_torchaudio),
+            ), patch(
+                "legends_sa3.sa3_runner.convert_audio_to_mp3",
+                side_effect=lambda _w, mp3, _b: mp3.write_bytes(b"ID3fake"),
+            ):
+                tracks = generate_track_batch(
+                    model_dir=model_dir,
+                    stable_audio_repo=None,
+                    lora_ckpt_paths=None,
+                    lora_strength=None,
+                    output_dir=out_dir,
+                    recipe=None,
+                    style="deep dub techno, 118 BPM",
+                    track_count=1,
+                    track_seconds=10,
+                    steps=8,
+                    cfg_scale=1.0,
+                    seed_base=1,
+                    mp3_bitrate="320k",
+                )
+            self.assertEqual(len(tracks), 1)
+            manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["model"], "stable-audio-3-small-music")
 
 
 if __name__ == "__main__":

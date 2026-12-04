@@ -59,7 +59,30 @@ SKIP_DIRS = {
     "tmp",
 }
 
-TEXT_EXTS = {".py", ".md", ".toml", ".json", ".yml", ".yaml", ".cff", ".txt", ".in", ".cfg", ".ini"}
+TEXT_EXTS = {
+    ".py",
+    ".md",
+    ".toml",
+    ".json",
+    ".yml",
+    ".yaml",
+    ".cff",
+    ".txt",
+    ".in",
+    ".cfg",
+    ".ini",
+    ".svg",
+    ".lock",
+}
+TEXT_NAMES = {
+    "LICENSE",
+    "NOTICE",
+    ".gitattributes",
+    ".gitignore",
+    ".legends-module",
+    ".legends-router-pin",
+    ".env.example",
+}
 FORBIDDEN_FILES = {".pem", ".key", ".p12", ".pfx", ".ps1", ".bat", ".cmd", ".vbs", ".ahk"}
 
 FORBIDDEN_PATTERNS = [
@@ -191,9 +214,12 @@ def check(root: Path = ROOT) -> list[str]:
             if path.suffix.lower() in {".png", ".webp"}:
                 issues.extend(f"{rel}: {err}" for err in image_metadata_issues(path))
                 continue
-            if path.suffix.lower() in TEXT_EXTS or path.name in {"LICENSE", "NOTICE"}:
+            if path.suffix.lower() in TEXT_EXTS or path.name in TEXT_NAMES:
+                raw_bytes = path.read_bytes()
+                if b"\r" in raw_bytes:
+                    issues.append(f"CR/CRLF line ending found in text file: {rel}")
                 try:
-                    text = path.read_text(encoding="utf-8-sig")
+                    text = raw_bytes.decode("utf-8-sig")
                 except UnicodeDecodeError:
                     issues.append(f"Non-UTF-8 file: {rel}")
                     continue

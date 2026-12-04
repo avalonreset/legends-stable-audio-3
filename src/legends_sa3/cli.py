@@ -4,10 +4,12 @@ import argparse
 import json
 import math
 import os
+import sys
 import tempfile
 from pathlib import Path
 
 from . import __version__
+from ._runtime import write_json_atomic
 from .doctor import ffprobe_duration, run_doctor
 from .hf_download import MODEL_REPOS, download_model, list_models, resolve_model_spec
 from .hosted import (
@@ -17,6 +19,7 @@ from .hosted import (
     HostedAPIError,
     LargeRequest,
     _is_symlink_or_junction,
+    _normalize_api_key,
     poll_large_result,
     reject_symlink_path,
     submit_large,
@@ -29,6 +32,7 @@ from .lora_studio import (
     DEFAULT_STUDIO_DIR,
     UNDERFIT_COMMIT,
     UNDERFIT_REPO_URL,
+    _is_loopback_host,
     clone_or_update_underfit,
     import_adapter,
     list_imported_adapters,
@@ -409,8 +413,15 @@ def cmd_analyze(args: argparse.Namespace) -> int:
 
     if args.json_output:
         output = Path(args.json_output)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(json.dumps({"tracks": rows}, indent=2), encoding="utf-8")
+        try:
+            write_json_atomic(
+                output,
+                {"tracks": rows},
+                overwrite=overwrite,
+                label="json_output",
+            )
+        except (FileExistsError, ValueError, OSError) as error:
+            raise SystemExit(str(error)) from error
         print(f"json_output: {output}")
 
     warnings = sum(1 for row in rows if row["warnings"])
@@ -539,10 +550,13 @@ def _preflight_large_audio(request: LargeRequest) -> float | None:
 
 
 def _require_large_api_key() -> str:
-    api_key = os.environ.get("STABILITY_API_KEY", "")
-    if not api_key:
+    raw = os.environ.get("STABILITY_API_KEY", "")
+    if not raw.strip():
         raise SystemExit("STABILITY_API_KEY is required; never pass the secret on the command line.")
-    return api_key
+    try:
+        return _normalize_api_key(raw)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
 
 
 def _validate_polling_args(*, poll_interval: float, result_timeout: float, request_timeout: float | None = None) -> None:
@@ -747,16 +761,22 @@ def cmd_lora_studio_status(args: argparse.Namespace) -> int:
 
 
 def cmd_lora_studio_install(args: argparse.Namespace) -> int:
-    root = clone_or_update_underfit(
-        root=Path(args.root),
-        update=args.update,
-    )
+    try:
+        root = clone_or_update_underfit(
+            root=Path(args.root),
+            update=args.update,
+        )
+    except (FileExistsError, FileNotFoundError, RuntimeError, ValueError) as error:
+        raise SystemExit(str(error)) from error
     print(f"underfit_root: {root}")
     print(f"underfit_origin: {UNDERFIT_REPO_URL}")
     print(f"underfit_commit: {UNDERFIT_COMMIT}")
     print("underfit_license: MIT")
     if args.run_underfit_install:
-        run_underfit_install(root=root, backend=args.backend, no_setup=not args.with_setup)
+        try:
+            run_underfit_install(root=root, backend=args.backend, no_setup=not args.with_setup)
+        except (FileNotFoundError, RuntimeError, ValueError) as error:
+            raise SystemExit(str(error)) from error
         print("underfit_install: complete")
     else:
         print("underfit_install: skipped")
@@ -765,26 +785,40 @@ def cmd_lora_studio_install(args: argparse.Namespace) -> int:
 
 
 def cmd_lora_studio_start(args: argparse.Namespace) -> int:
+    if not 1 <= args.port <= 65535:
+        raise SystemExit("port must be an integer between 1 and 65535")
+    if args.host and not _is_loopback_host(args.host):
+        print(
+            f"warning: binding Underfit dashboard to non-loopback host {args.host!r} "
+            "exposes the local training UI on the network",
+            file=sys.stderr,
+        )
     print(f"underfit_url: http://{args.host}:{args.port}")
     print("mode: foreground")
-    run_underfit_dashboard(
-        root=Path(args.root),
-        host=args.host,
-        port=args.port,
-        state_dir=Path(args.state_dir) if args.state_dir else None,
-        models_dir=Path(args.models_dir) if args.models_dir else None,
-    )
+    try:
+        run_underfit_dashboard(
+            root=Path(args.root),
+            host=args.host,
+            port=args.port,
+            state_dir=Path(args.state_dir) if args.state_dir else None,
+            models_dir=Path(args.models_dir) if args.models_dir else None,
+        )
+    except (FileNotFoundError, RuntimeError, ValueError) as error:
+        raise SystemExit(str(error)) from error
     return 0
 
 
 def cmd_lora_studio_import(args: argparse.Namespace) -> int:
-    imported = import_adapter(
-        source=Path(args.source),
-        adapters_dir=Path(args.adapters_dir),
-        name=args.name,
-        source_run=args.source_run,
-        overwrite=args.overwrite,
-    )
+    try:
+        imported = import_adapter(
+            source=Path(args.source),
+            adapters_dir=Path(args.adapters_dir),
+            name=args.name,
+            source_run=args.source_run,
+            overwrite=args.overwrite,
+        )
+    except (FileExistsError, FileNotFoundError, RuntimeError, ValueError) as error:
+        raise SystemExit(str(error)) from error
     print(f"adapter_path: {imported.adapter_path}")
     print(f"manifest_path: {imported.manifest_path}")
     print(f"sha256: {imported.sha256}")
@@ -793,7 +827,10 @@ def cmd_lora_studio_import(args: argparse.Namespace) -> int:
 
 
 def cmd_lora_studio_list_adapters(args: argparse.Namespace) -> int:
-    adapters = list_imported_adapters(Path(args.adapters_dir))
+    try:
+        adapters = list_imported_adapters(Path(args.adapters_dir))
+    except (OSError, ValueError) as error:
+        raise SystemExit(str(error)) from error
     if not adapters:
         print(f"No imported adapters found in {Path(args.adapters_dir)}")
         return 0

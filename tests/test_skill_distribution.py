@@ -1,7 +1,10 @@
+import os
 import re
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from legends_sa3.skill_distribution import bundled_skill_path, install_bundled_skill, validate_skill
 
@@ -55,6 +58,52 @@ class SkillDistributionTests(unittest.TestCase):
             if not any(part in {".git", ".venv", "build", "dist"} for part in p.parts)
         ]
         self.assertEqual(all_skills, ["skills/cto-legends/SKILL.md"])
+
+    def test_install_bundled_skill_rejects_symlink_target_and_destination(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "skills"
+            target.mkdir()
+            with patch(
+                "legends_sa3.hosted._is_symlink_or_junction",
+                side_effect=lambda p: Path(p).name == "skills",
+            ):
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    install_bundled_skill(target)
+
+            with patch(
+                "legends_sa3.hosted._is_symlink_or_junction",
+                side_effect=lambda p: Path(p).name == "legends-stable-audio-3",
+            ):
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    install_bundled_skill(target)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows NTFS junction skill install guard test")
+    def test_install_bundled_skill_rejects_windows_ntfs_junction_target_and_destination(self):
+        import _winapi
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            victim = root / "victim"
+            victim.mkdir()
+            junc_target = root / "junc-target"
+            _winapi.CreateJunction(str(victim), str(junc_target))
+            try:
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    install_bundled_skill(junc_target)
+                self.assertEqual(list(victim.iterdir()), [])
+            finally:
+                os.rmdir(junc_target)
+
+            parent = root / "skills"
+            parent.mkdir()
+            junc_dest = parent / "legends-stable-audio-3"
+            _winapi.CreateJunction(str(victim), str(junc_dest))
+            try:
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    install_bundled_skill(parent)
+                self.assertEqual(list(victim.iterdir()), [])
+            finally:
+                os.rmdir(junc_dest)
 
 
 if __name__ == "__main__":

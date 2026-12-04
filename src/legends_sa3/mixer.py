@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import json
 import math
+import os
 import re
 import subprocess
 from dataclasses import asdict, dataclass
@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ._runtime import require_executable, write_json_atomic
 from .hosted import _is_symlink_or_junction, reject_symlink_path
 
 MIN_DBFS = -120.0
@@ -47,8 +48,9 @@ def decode_audio(
 ) -> np.ndarray:
     reject_symlink_path(path, "audio file")
     resolved = path.resolve()
+    ffmpeg = require_executable("ffmpeg")
     args = [
-        "ffmpeg",
+        ffmpeg,
         "-hide_banner",
         "-loglevel",
         "error",
@@ -81,8 +83,9 @@ def start_encoder(output_path: Path, sample_rate: int, channels: int, bitrate: s
         raise ValueError(f"Invalid audio bitrate: {bitrate!r}")
     reject_symlink_path(output_path, "encoder output path")
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg = require_executable("ffmpeg")
     args = [
-        "ffmpeg",
+        ffmpeg,
         "-hide_banner",
         "-loglevel",
         "error",
@@ -388,13 +391,18 @@ def mix_tracks(
         if rc != 0:
             raise RuntimeError(f"ffmpeg encoder failed with exit code {rc}")
 
-        if output_path.exists():
-            if not overwrite:
+        reject_symlink_path(output_path, "mix output path")
+        if output_path.exists() and not overwrite:
+            raise FileExistsError(
+                f"Refusing to overwrite output created concurrently without --overwrite: {output_path}"
+            )
+        if manifest_path is not None:
+            reject_symlink_path(manifest_path, "mix manifest path")
+            if manifest_path.exists() and not overwrite:
                 raise FileExistsError(
-                    f"Refusing to overwrite output created concurrently without --overwrite: {output_path}"
+                    f"Refusing to overwrite mix manifest created concurrently without --overwrite: {manifest_path}"
                 )
-            output_path.unlink()
-        temp_output.replace(output_path)
+        os.replace(temp_output, output_path)
     except Exception:
         if encoder.poll() is None:
             if encoder.stdin is not None:
@@ -424,6 +432,6 @@ def mix_tracks(
         "rendered_seconds_estimate": written_samples / sample_rate,
         "tracks": track_entries,
     }
-    if manifest_path:
-        manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    if manifest_path is not None:
+        write_json_atomic(manifest_path, manifest, overwrite=overwrite, label="mix manifest")
     return manifest

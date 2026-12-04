@@ -55,9 +55,25 @@ class ProductionTests(unittest.TestCase):
 
     def test_production_plan_configurable_credits_override_preserves_ceiling(self):
         plan = plan_production(minutes=20, credits_per_job=8)
-        self.assertEqual(plan["credits_per_job"], 8.0)
-        self.assertEqual(plan["estimated_credits"], 32.0)
+        self.assertIs(type(plan["credits_per_job"]), int)
+        self.assertIs(type(plan["estimated_credits"]), int)
+        self.assertEqual(plan["credits_per_job"], 8)
+        self.assertEqual(plan["estimated_credits"], 32)
         self.assertEqual(plan["estimated_credits_at_conservative_rate"], 104)
+
+        default_plan = plan_production(minutes=20)
+        self.assertIs(type(default_plan["credits_per_job"]), int)
+        self.assertIs(type(default_plan["estimated_credits"]), int)
+        self.assertEqual(default_plan["credits_per_job"], 26)
+        self.assertEqual(default_plan["estimated_credits"], 104)
+
+        fractional = plan_production(minutes=1, credits_per_job=7.5)
+        self.assertEqual(fractional["credits_per_job"], 7.5)
+        self.assertEqual(fractional["estimated_credits"], 7.5)
+
+        for bad_credits in (0, -1, -0.5, float("nan"), float("inf")):
+            with self.subTest(credits_per_job=bad_credits), self.assertRaises(ValueError):
+                plan_production(minutes=20, credits_per_job=bad_credits)
 
     def test_exact_edit_is_explicit_and_separate(self):
         plan = plan_production(minutes=20, runtime_intent="exact")

@@ -1,15 +1,19 @@
 import hashlib
+import io
 import json
 import os
-import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import warnings
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import call, patch
 
 import legends_sa3.lora_studio as lora_studio
+from legends_sa3._runtime import resolve_executable
+from legends_sa3.cli import main as cli_main
 from legends_sa3.lora_studio import (
     UNDERFIT_COMMIT,
     UNDERFIT_LICENSE_SHA256,
@@ -19,6 +23,8 @@ from legends_sa3.lora_studio import (
     import_adapter,
     list_imported_adapters,
     normalize_git_url,
+    run_underfit_dashboard,
+    run_underfit_install,
     sha256_file,
     slugify_adapter_name,
     underfit_status,
@@ -39,15 +45,19 @@ class LoraStudioTests(unittest.TestCase):
             normalize_git_url(UNDERFIT_REPO_URL),
         )
 
+    @patch("legends_sa3.lora_studio._verify_underfit_worktree")
     @patch("legends_sa3.lora_studio.sha256_file", return_value=UNDERFIT_LICENSE_SHA256)
     @patch("legends_sa3.lora_studio.git_text")
-    def test_underfit_checkout_verifies_origin_commit_license_and_layout(self, git_text_mock, _hash_mock):
+    def test_underfit_checkout_verifies_origin_commit_license_and_layout(
+        self, git_text_mock, _hash_mock, worktree_mock
+    ):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             self.make_underfit_layout(root)
             git_text_mock.side_effect = [UNDERFIT_REPO_URL + ".git", UNDERFIT_COMMIT]
 
             verify_underfit_checkout(root)
+            worktree_mock.assert_called_once_with(root, allow_crlf=True)
 
     @patch("legends_sa3.lora_studio.sha256_file", return_value=UNDERFIT_LICENSE_SHA256)
     @patch("legends_sa3.lora_studio.git_text", side_effect=["https://example.invalid/underfit", UNDERFIT_COMMIT])
@@ -80,11 +90,13 @@ class LoraStudioTests(unittest.TestCase):
                 verify_underfit_checkout(root)
 
     @patch("legends_sa3.lora_studio.verify_underfit_checkout")
+    @patch("legends_sa3.lora_studio._verify_underfit_worktree")
+    @patch("legends_sa3.lora_studio._git_has_head", return_value=True)
     @patch("legends_sa3.lora_studio.subprocess.run")
-    @patch("legends_sa3.lora_studio.git_text", return_value="")
-    @patch("legends_sa3.lora_studio.ensure_git_available")
+    @patch("legends_sa3.lora_studio.git_text", return_value=UNDERFIT_REPO_URL)
+    @patch("legends_sa3.lora_studio.ensure_git_available", return_value="/trusted/git")
     def test_underfit_update_fetches_only_the_pinned_commit(
-        self, _git_mock, _git_text_mock, run_mock, verify_mock
+        self, _git_mock, _git_text_mock, run_mock, _has_head_mock, worktree_mock, verify_mock
     ):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -92,16 +104,20 @@ class LoraStudioTests(unittest.TestCase):
 
             clone_or_update_underfit(root=root, update=True)
 
-            self.assertEqual(verify_mock.call_count, 2)
-            self.assertEqual(verify_mock.call_args_list[1], call(root, allow_crlf=False))
+            verify_mock.assert_called_once_with(root, allow_crlf=False)
+            worktree_mock.assert_called_once_with(
+                root,
+                allow_crlf=True,
+                message="Refusing to update an Underfit checkout with local changes.",
+            )
             self.assertIn(
-                call(["git", "-C", str(root), "config", "core.autocrlf", "false"], check=True),
+                call(["/trusted/git", "-C", str(root), "config", "core.autocrlf", "false"], check=True),
                 run_mock.call_args_list,
             )
             self.assertIn(
                 call(
                     [
-                        "git",
+                        "/trusted/git",
                         "-C",
                         str(root),
                         "-c",
@@ -119,7 +135,7 @@ class LoraStudioTests(unittest.TestCase):
             self.assertIn(
                 call(
                     [
-                        "git",
+                        "/trusted/git",
                         "-C",
                         str(root),
                         "-c",
@@ -136,7 +152,7 @@ class LoraStudioTests(unittest.TestCase):
 
     @patch("legends_sa3.lora_studio.verify_underfit_checkout")
     @patch("legends_sa3.lora_studio.subprocess.run")
-    @patch("legends_sa3.lora_studio.ensure_git_available")
+    @patch("legends_sa3.lora_studio.ensure_git_available", return_value="/trusted/git")
     def test_fresh_clone_disables_autocrlf_before_fetch_and_checkout(
         self, _git_mock, run_mock, verify_mock
     ):
@@ -148,12 +164,12 @@ class LoraStudioTests(unittest.TestCase):
             self.assertEqual(
                 run_mock.call_args_list,
                 [
-                    call(["git", "-C", str(root), "init"], check=True),
-                    call(["git", "-C", str(root), "config", "core.autocrlf", "false"], check=True),
-                    call(["git", "-C", str(root), "remote", "add", "origin", UNDERFIT_REPO_URL], check=True),
+                    call(["/trusted/git", "-C", str(root), "init"], check=True),
+                    call(["/trusted/git", "-C", str(root), "config", "core.autocrlf", "false"], check=True),
+                    call(["/trusted/git", "-C", str(root), "remote", "add", "origin", UNDERFIT_REPO_URL], check=True),
                     call(
                         [
-                            "git",
+                            "/trusted/git",
                             "-C",
                             str(root),
                             "-c",
@@ -168,7 +184,7 @@ class LoraStudioTests(unittest.TestCase):
                     ),
                     call(
                         [
-                            "git",
+                            "/trusted/git",
                             "-C",
                             str(root),
                             "-c",
@@ -192,6 +208,8 @@ class LoraStudioTests(unittest.TestCase):
             self.make_underfit_layout(root)
             (root / "LICENSE").write_bytes(crlf_license)
             with patch.object(lora_studio, "UNDERFIT_LICENSE_SHA256", expected_sha), patch(
+                "legends_sa3.lora_studio._verify_underfit_worktree"
+            ), patch(
                 "legends_sa3.lora_studio.git_text",
                 side_effect=[
                     UNDERFIT_REPO_URL,
@@ -217,7 +235,7 @@ class LoraStudioTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Unexpected Underfit LICENSE hash"):
                     verify_underfit_checkout(root)
 
-    @unittest.skipUnless(shutil.which("git"), "git CLI required for CRLF integration test")
+    @unittest.skipUnless(resolve_executable("git"), "git CLI required for CRLF integration test")
     def test_clone_and_update_preserve_lf_even_under_git_autocrlf_true(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
@@ -369,6 +387,245 @@ class LoraStudioTests(unittest.TestCase):
             )
             self.assertEqual(status["underfit_expected_commit"], UNDERFIT_COMMIT)
             self.assertFalse(status["underfit_installed"])
+
+    @unittest.skipUnless(resolve_executable("git"), "git CLI required for Underfit upgrade tests")
+    def test_update_upgrades_v018_commit_recovers_unborn_head_and_rejects_dirty_worktree(self):
+        git = resolve_executable("git")
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            upstream = base / "upstream"
+            upstream.mkdir()
+            subprocess.run([git, "-C", str(upstream), "init"], check=True, capture_output=True)
+            subprocess.run([git, "-C", str(upstream), "config", "core.autocrlf", "false"], check=True)
+            subprocess.run([git, "-C", str(upstream), "config", "user.email", "test@example.invalid"], check=True)
+            subprocess.run([git, "-C", str(upstream), "config", "user.name", "Test"], check=True)
+
+            lf_license = b"MIT License\n\nCopyright (c) Test\n"
+            v018_files = {
+                "README.md": b"# Underfit v0.1.8\n",
+                "LICENSE": lf_license,
+                "install.sh": b"#!/usr/bin/env bash\necho v018\n",
+                "run.sh": b"#!/usr/bin/env bash\necho run-v018\n",
+                "dashboard/server.py": b"print('v018')\n",
+            }
+            for rel, content in v018_files.items():
+                p = upstream / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(content)
+            subprocess.run([git, "-C", str(upstream), "add", "."], check=True, capture_output=True)
+            subprocess.run([git, "-C", str(upstream), "commit", "-m", "v0.1.8"], check=True, capture_output=True)
+            old_sha = subprocess.run(
+                [git, "-C", str(upstream), "rev-parse", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip().lower()
+
+            (upstream / "README.md").write_bytes(b"# Underfit v0.2.0\n")
+            (upstream / "install.sh").write_bytes(b"#!/usr/bin/env bash\necho v020\n")
+            subprocess.run([git, "-C", str(upstream), "add", "."], check=True, capture_output=True)
+            subprocess.run([git, "-C", str(upstream), "commit", "-m", "v0.2.0"], check=True, capture_output=True)
+            new_sha = subprocess.run(
+                [git, "-C", str(upstream), "rev-parse", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip().lower()
+            self.assertNotEqual(old_sha, new_sha)
+            license_sha = hashlib.sha256(lf_license).hexdigest()
+
+            forced_autocrlf_env = {
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "core.autocrlf",
+                "GIT_CONFIG_VALUE_0": "true",
+            }
+            with patch.dict(os.environ, forced_autocrlf_env), patch.object(
+                lora_studio, "UNDERFIT_REPO_URL", str(upstream)
+            ), patch.object(lora_studio, "UNDERFIT_COMMIT", new_sha), patch.object(
+                lora_studio, "UNDERFIT_LICENSE_SHA256", license_sha
+            ):
+                # 1. Legacy v0.1.8 checkout with CRLF drift, untracked .venv, and pre-flipped core.autocrlf=false.
+                legacy = base / "legacy-v018"
+                legacy.mkdir()
+                subprocess.run([git, "-C", str(legacy), "init"], check=True, capture_output=True)
+                subprocess.run([git, "-C", str(legacy), "remote", "add", "origin", str(upstream)], check=True)
+                subprocess.run(
+                    [git, "-C", str(legacy), "-c", "core.autocrlf=true", "fetch", "--depth", "1", "origin", old_sha],
+                    check=True,
+                    capture_output=True,
+                )
+                subprocess.run(
+                    [git, "-C", str(legacy), "-c", "core.autocrlf=true", "checkout", "--detach", "FETCH_HEAD"],
+                    check=True,
+                    capture_output=True,
+                )
+                # Simulate interrupted previous --update that already set core.autocrlf=false.
+                subprocess.run([git, "-C", str(legacy), "config", "core.autocrlf", "false"], check=True)
+                venv_marker = legacy / ".venv" / "keep.txt"
+                venv_marker.parent.mkdir(parents=True)
+                venv_marker.write_text("venv", encoding="utf-8")
+
+                clone_or_update_underfit(root=legacy, update=True)
+                head_now = subprocess.run(
+                    [git, "-C", str(legacy), "rev-parse", "HEAD"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip().lower()
+                self.assertEqual(head_now, new_sha)
+                self.assertNotIn(b"\r\n", (legacy / "LICENSE").read_bytes())
+                self.assertNotIn(b"\r\n", (legacy / "install.sh").read_bytes())
+                self.assertIn(b"v020", (legacy / "install.sh").read_bytes())
+                self.assertTrue(venv_marker.is_file())
+                verify_underfit_checkout(legacy, allow_crlf=False)
+
+                # 2. Tampering tracked install.sh must fail both verify_underfit_checkout and --update.
+                (legacy / "install.sh").write_bytes(b"#!/usr/bin/env bash\necho pwned\n")
+                with self.assertRaisesRegex(RuntimeError, "local modifications"):
+                    verify_underfit_checkout(legacy, allow_crlf=True)
+                with self.assertRaisesRegex(RuntimeError, "local modifications"):
+                    verify_underfit_checkout(legacy, allow_crlf=False)
+                status = underfit_status(root=legacy, adapters_dir=base / "adapters")
+                self.assertFalse(status["underfit_verified"])
+                self.assertIn("local modifications", str(status["underfit_verification_error"]))
+                with self.assertRaisesRegex(RuntimeError, "local changes"):
+                    clone_or_update_underfit(root=legacy, update=True)
+
+                # 3. Interrupted initial clone (unborn HEAD) recovers cleanly with --update.
+                unborn = base / "interrupted-clone"
+                unborn.mkdir()
+                subprocess.run([git, "-C", str(unborn), "init"], check=True, capture_output=True)
+                subprocess.run([git, "-C", str(unborn), "remote", "add", "origin", str(upstream)], check=True)
+                with self.assertRaisesRegex(RuntimeError, "unborn HEAD"):
+                    verify_underfit_checkout(unborn)
+                clone_or_update_underfit(root=unborn, update=True)
+                verify_underfit_checkout(unborn, allow_crlf=False)
+
+                # 4. Unborn HEAD with unexpected files is refused.
+                dirty_unborn = base / "dirty-unborn"
+                dirty_unborn.mkdir()
+                subprocess.run([git, "-C", str(dirty_unborn), "init"], check=True, capture_output=True)
+                subprocess.run([git, "-C", str(dirty_unborn), "remote", "add", "origin", str(upstream)], check=True)
+                (dirty_unborn / "stray.txt").write_text("stray", encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "unexpected files"):
+                    clone_or_update_underfit(root=dirty_unborn, update=True)
+
+    def test_verify_underfit_checkout_caps_license_size_and_rejects_symlinks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.make_underfit_layout(root)
+            (root / "LICENSE").write_bytes(b"A" * 70_000)
+            with patch("legends_sa3.lora_studio.git_text", side_effect=[UNDERFIT_REPO_URL, UNDERFIT_COMMIT]):
+                with self.assertRaisesRegex(RuntimeError, "safety limit"):
+                    verify_underfit_checkout(root)
+
+            (root / "LICENSE").write_bytes(b"small")
+            with patch("legends_sa3.lora_studio.git_text", side_effect=[UNDERFIT_REPO_URL, UNDERFIT_COMMIT]), patch(
+                "legends_sa3.lora_studio._is_symlink_or_junction",
+                side_effect=lambda p: Path(p) == root / "install.sh",
+            ):
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned Underfit path"):
+                    verify_underfit_checkout(root)
+
+            def reject_only_root(path: Path, label: str = "path") -> None:
+                if Path(path) == root:
+                    raise ValueError(f"Refusing symlinked or junctioned {label}: {path}")
+
+            with patch(
+                "legends_sa3.lora_studio.reject_symlink_path",
+                side_effect=reject_only_root,
+            ), patch("legends_sa3.lora_studio.git_text") as git_mock:
+                status = underfit_status(root=root, adapters_dir=Path(temp) / "adapters")
+                self.assertFalse(status["underfit_verified"])
+                self.assertIn("symlinked or junctioned", str(status["underfit_verification_error"]))
+                git_mock.assert_not_called()
+
+    def test_import_adapter_refuses_symlinks_and_existing_manifest_without_overwrite(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "adapter.safetensors"
+            source.write_bytes(b"weights")
+            adapters_dir = root / "adapters"
+            adapters_dir.mkdir()
+            (adapters_dir / "taken.json").write_text("{}", encoding="utf-8")
+
+            with self.assertRaisesRegex(FileExistsError, "already exists"):
+                import_adapter(source=source, adapters_dir=adapters_dir, name="taken", overwrite=False)
+            self.assertFalse((adapters_dir / "taken.safetensors").exists())
+
+            with patch(
+                "legends_sa3.hosted._is_symlink_or_junction",
+                side_effect=lambda p: Path(p).name == "adapter.safetensors",
+            ):
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    import_adapter(source=source, adapters_dir=adapters_dir, name="fresh")
+
+            with patch(
+                "legends_sa3.hosted._is_symlink_or_junction",
+                side_effect=lambda p: Path(p).name == "adapters",
+            ):
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    list_imported_adapters(adapters_dir)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows NTFS junction LoRA Studio guard test")
+    def test_windows_ntfs_junction_rejected_in_lora_studio(self):
+        import _winapi
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            real_dir = root / "real"
+            real_dir.mkdir()
+            junc_dir = root / "junc"
+            _winapi.CreateJunction(str(real_dir), str(junc_dir))
+            try:
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    clone_or_update_underfit(root=junc_dir, update=False)
+                status = underfit_status(root=junc_dir, adapters_dir=root / "adapters")
+                self.assertFalse(status["underfit_verified"])
+                self.assertIn("symlinked or junctioned", str(status["underfit_verification_error"]))
+
+                ckpt = root / "good.safetensors"
+                ckpt.write_bytes(b"ok")
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    import_adapter(source=ckpt, adapters_dir=junc_dir, name="bad")
+                with self.assertRaisesRegex(ValueError, "symlinked or junctioned"):
+                    list_imported_adapters(junc_dir)
+            finally:
+                os.rmdir(junc_dir)
+
+    def test_backend_port_and_non_loopback_host_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with self.assertRaisesRegex(ValueError, "Unsupported Underfit backend"):
+                run_underfit_install(root=root, backend="invalid")
+
+            for bad_port in (0, -1, 65536, True):
+                with self.subTest(port=bad_port), self.assertRaisesRegex(ValueError, "1 and 65535"):
+                    run_underfit_dashboard(root=root, host="127.0.0.1", port=bad_port)
+
+            with self.assertRaisesRegex(SystemExit, "1 and 65535"):
+                cli_main(["lora-studio", "start", "--root", str(root), "--port", "70000"])
+            with self.assertRaisesRegex(SystemExit, "1 and 65535"):
+                cli_main(["lora-studio", "start", "--root", str(root), "--port", "0"])
+
+            stderr_buf = io.StringIO()
+            with patch("legends_sa3.cli.run_underfit_dashboard") as dash_mock, redirect_stderr(stderr_buf):
+                rc = cli_main(
+                    ["lora-studio", "start", "--root", str(root), "--host", "0.0.0.0", "--port", "8787"]
+                )
+            self.assertEqual(rc, 0)
+            self.assertIn("non-loopback", stderr_buf.getvalue())
+            dash_mock.assert_called_once()
+
+            with warnings.catch_warnings(record=True) as caught, patch(
+                "legends_sa3.lora_studio.verify_underfit_checkout"
+            ), patch(
+                "legends_sa3.lora_studio.ensure_bash_available", return_value="/trusted/bash"
+            ), patch("legends_sa3.lora_studio.subprocess.run") as run_mock:
+                warnings.simplefilter("always")
+                run_underfit_dashboard(root=root, host="0.0.0.0", port=8787)
+            self.assertTrue(any("non-loopback" in str(item.message) for item in caught))
+            self.assertEqual(run_mock.call_args[0][0][0], "/trusted/bash")
 
 
 if __name__ == "__main__":

@@ -309,12 +309,37 @@ def _encode_multipart(request: LargeRequest) -> tuple[bytes, str]:
     return bytes(body), f"multipart/form-data; boundary={boundary}"
 
 
-def _api_error(error: urllib.error.HTTPError) -> HostedAPIError:
+def _normalize_api_key(api_key: str) -> str:
+    if not isinstance(api_key, str):
+        raise ValueError("STABILITY_API_KEY is required")
+    cleaned = api_key.strip()
+    if not cleaned:
+        raise ValueError("STABILITY_API_KEY is required")
+    if not cleaned.isascii() or any(ord(ch) <= 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError(
+            "STABILITY_API_KEY contains invalid whitespace, control, or non-ASCII characters"
+        )
+    return cleaned
+
+
+def _scrub_secret(text: str, secret: str | None) -> str:
+    if secret and secret in text:
+        return text.replace(secret, "[REDACTED]")
+    return text
+
+
+def _api_error(error: urllib.error.HTTPError, *, secret: str | None = None) -> HostedAPIError:
     payload = _read_bounded(error, MAX_JSON_RESPONSE_BYTES).decode("utf-8", errors="replace")
-    return HostedAPIError(f"Stability API HTTP {error.code}: {payload[:1000]}")
+    sanitized = _scrub_secret(payload, secret)
+    return HostedAPIError(f"Stability API HTTP {error.code}: {sanitized[:1000]}")
 
 
-def _network_error(error: BaseException, *, submission: bool) -> HostedAPIError:
+def _network_error(
+    error: BaseException,
+    *,
+    submission: bool,
+    secret: str | None = None,
+) -> HostedAPIError:
     if submission:
         guidance = (
             "The submission outcome is unknown. Do not blindly submit again: check the "
@@ -322,7 +347,8 @@ def _network_error(error: BaseException, *, submission: bool) -> HostedAPIError:
         )
     else:
         guidance = "The paid job can be polled again with its existing generation id."
-    return HostedAPIError(f"Stability API network error: {error}. {guidance}")
+    detail = _scrub_secret(str(error), secret)
+    return HostedAPIError(f"Stability API network error: {detail}. {guidance}")
 
 
 def _header_get_ci(headers: object, name: str) -> str | None:
@@ -383,8 +409,7 @@ def _audio_payload_error(payload: bytes, content_type: str, output_format: str) 
 
 
 def submit_large(request: LargeRequest, api_key: str, *, timeout: float = 120) -> str:
-    if not api_key.strip():
-        raise ValueError("STABILITY_API_KEY is required")
+    cleaned_key = _normalize_api_key(api_key)
     timeout = _finite_real("timeout", timeout)
     if timeout <= 0:
         raise ValueError("timeout must be greater than zero")
@@ -394,7 +419,7 @@ def submit_large(request: LargeRequest, api_key: str, *, timeout: float = 120) -
         data=body,
         method="POST",
         headers={
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": f"Bearer {cleaned_key}",
             "Accept": "application/json",
             "Content-Type": content_type,
         },
@@ -405,11 +430,12 @@ def submit_large(request: LargeRequest, api_key: str, *, timeout: float = 120) -
             raw_payload = _read_bounded(response, MAX_JSON_RESPONSE_BYTES)
             response_content_type = response.headers.get("Content-Type", "")
     except urllib.error.HTTPError as error:
-        raise _api_error(error) from error
+        raise _api_error(error, secret=cleaned_key) from error
     except (urllib.error.URLError, TimeoutError, OSError) as error:
-        raise _network_error(error, submission=True) from error
+        raise _network_error(error, submission=True, secret=cleaned_key) from error
     if status != 202:
-        raise HostedAPIError(f"Unexpected submission status {status}: {raw_payload[:1000]!r}")
+        snippet = _scrub_secret(repr(raw_payload[:1000]), cleaned_key)
+        raise HostedAPIError(f"Unexpected submission status {status}: {snippet}")
     media_type = response_content_type.split(";", 1)[0].strip().lower()
     if media_type not in {"application/json", "application/problem+json"}:
         raise HostedAPIError(
@@ -423,7 +449,8 @@ def submit_large(request: LargeRequest, api_key: str, *, timeout: float = 120) -
         raise HostedAPIError("Stability API submission JSON must be an object")
     generation_id = payload.get("id")
     if not isinstance(generation_id, str) or not generation_id:
-        raise HostedAPIError(f"Stability API did not return a generation id: {payload}")
+        safe_payload = _scrub_secret(str(payload), cleaned_key)
+        raise HostedAPIError(f"Stability API did not return a generation id: {safe_payload}")
     return _safe_generation_id(generation_id)
 
 
@@ -439,8 +466,7 @@ def poll_large_result(
     overwrite: bool = False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, object]:
-    if not api_key.strip():
-        raise ValueError("STABILITY_API_KEY is required")
+    cleaned_key = _normalize_api_key(api_key)
     if output_format not in {"mp3", "wav"}:
         raise ValueError("output_format must be mp3 or wav")
     generation_id = _safe_generation_id(generation_id)
@@ -453,8 +479,9 @@ def poll_large_result(
         raise ValueError("timeout must be greater than zero")
     if max_retries < 0:
         raise ValueError("max_retries must be zero or greater")
-    reject_symlink_path(output, "output path")
-    output = output.expanduser().resolve()
+    raw_output = output
+    reject_symlink_path(raw_output, "output path")
+    output = raw_output.expanduser().resolve()
     if output.suffix.lower() != f".{output_format}":
         raise ValueError(f"output path must end in .{output_format}")
     if output.exists() and not overwrite:
@@ -472,7 +499,7 @@ def poll_large_result(
         http_request = urllib.request.Request(
             endpoint,
             method="GET",
-            headers={"Authorization": f"Bearer {api_key}", "Accept": accept},
+            headers={"Authorization": f"Bearer {cleaned_key}", "Accept": accept},
         )
         try:
             with _open_url(http_request, timeout=min(120, remaining)) as response:
@@ -481,7 +508,7 @@ def poll_large_result(
                 headers = response.headers
         except urllib.error.HTTPError as error:
             if error.code not in RETRYABLE_RESULT_STATUS or consecutive_retries >= max_retries:
-                raise _api_error(error) from error
+                raise _api_error(error, secret=cleaned_key) from error
             headers = error.headers or {}
             retry_after = headers.get("Retry-After", "")
             try:
@@ -498,7 +525,7 @@ def poll_large_result(
             continue
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             if consecutive_retries >= max_retries:
-                raise _network_error(error, submission=False) from error
+                raise _network_error(error, submission=False, secret=cleaned_key) from error
             delay = min(60.0, max(1.0, poll_interval) * (2**consecutive_retries))
             consecutive_retries += 1
             remaining = deadline - time.monotonic()
@@ -518,11 +545,14 @@ def poll_large_result(
             sleep(min(poll_interval, remaining))
             continue
         if status != 200:
-            raise HostedAPIError(f"Unexpected result status {status}: {payload[:1000]!r}")
+            snippet = _scrub_secret(repr(payload[:1000]), cleaned_key)
+            raise HostedAPIError(f"Unexpected result status {status}: {snippet}")
         content_type = _header_get_ci(headers, "Content-Type") or ""
         payload_error = _audio_payload_error(payload, content_type, output_format)
         if payload_error:
             raise HostedAPIError(f"Stable Audio result validation failed: {payload_error}")
+        reject_symlink_path(raw_output, "output path")
+        reject_symlink_path(output, "output path")
         output.parent.mkdir(parents=True, exist_ok=True)
         temporary = output.with_name(f".{output.name}.{secrets.token_hex(6)}.tmp")
         try:
@@ -530,6 +560,8 @@ def poll_large_result(
                 stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
+            reject_symlink_path(raw_output, "output path")
+            reject_symlink_path(output, "output path")
             if output.exists() and not overwrite:
                 raise FileExistsError(
                     f"Refusing to overwrite output created while polling without --overwrite: {output}"
@@ -617,8 +649,9 @@ def write_recovery_receipt(
 
 
 def _write_receipt(path: Path, receipt: dict[str, object], *, overwrite: bool) -> Path:
-    reject_symlink_path(path, "receipt path")
-    path = path.expanduser().resolve()
+    raw_path = path
+    reject_symlink_path(raw_path, "receipt path")
+    path = raw_path.expanduser().resolve()
     if path.exists() and not overwrite:
         raise FileExistsError(f"Refusing to overwrite existing receipt without --overwrite: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -628,6 +661,8 @@ def _write_receipt(path: Path, receipt: dict[str, object], *, overwrite: bool) -
             stream.write(json.dumps(receipt, indent=2) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
+        reject_symlink_path(raw_path, "receipt path")
+        reject_symlink_path(path, "receipt path")
         if path.exists() and not overwrite:
             raise FileExistsError(
                 f"Refusing to overwrite receipt created concurrently without --overwrite: {path}"

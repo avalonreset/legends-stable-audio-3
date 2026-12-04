@@ -4,6 +4,8 @@ import re
 import shutil
 from pathlib import Path
 
+from .hosted import reject_symlink_path
+
 SKILL_NAME = "legends-stable-audio-3"
 
 
@@ -71,7 +73,11 @@ def validate_skill(path: Path | None = None) -> list[str]:
 
 
 def install_bundled_skill(target: Path) -> Path:
-    target_root = target.expanduser().resolve()
+    reject_symlink_path(target, "skill install target")
+    expanded_target = target.expanduser()
+    raw_destination = expanded_target / SKILL_NAME
+    reject_symlink_path(raw_destination, "skill destination")
+    target_root = expanded_target.resolve()
     destination = target_root / SKILL_NAME
     if destination.exists():
         raise FileExistsError(

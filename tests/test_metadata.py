@@ -67,6 +67,12 @@ class MetadataTests(unittest.TestCase):
         self.assertNotIn("\u2014", readme)
         self.assertNotIn("\u2013", readme)
 
+    def test_ci_matrix_includes_python_313_and_uv_lock_pins_hf_hub_2x(self):
+        ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn('"3.13"', ci_text)
+        lock_text = (ROOT / "uv.lock").read_text(encoding="utf-8")
+        self.assertRegex(lock_text, r'name = "huggingface-hub"\nversion = "2\.')
+
 
 if __name__ == "__main__":
     unittest.main()

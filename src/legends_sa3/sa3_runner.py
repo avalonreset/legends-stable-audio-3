@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+from ._runtime import require_executable, write_json_atomic
 from .doctor import assert_model_dir
 from .hosted import _is_symlink_or_junction, reject_symlink_path
 from .prompts import NEGATIVE_PROMPT_INSTRUMENTAL, build_prompt
@@ -69,9 +70,10 @@ def convert_audio_to_mp3(
         raise ValueError(f"Invalid MP3 bitrate: {bitrate!r}")
     reject_symlink_path(input_path, "audio input path")
     reject_symlink_path(output_path, "MP3 output path")
+    ffmpeg = require_executable("ffmpeg")
     subprocess.run(
         [
-            "ffmpeg",
+            ffmpeg,
             "-hide_banner",
             "-loglevel",
             "error",
@@ -174,7 +176,7 @@ def generate_track_batch(
         )
 
     manifest = {
-        "model": "stabilityai/stable-audio-3-medium",
+        "model": model_dir.resolve().name or model_dir.name,
         "recipe": recipe,
         "style": style,
         "track_seconds": track_seconds,
@@ -251,7 +253,12 @@ def generate_track_batch(
                 "elapsed_seconds": round(time.time() - started, 2),
             }
         )
-        (output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        write_json_atomic(
+            manifest_file,
+            manifest,
+            overwrite=(overwrite or index > 1),
+            label="generation manifest",
+        )
         print(f"[{index:03d}/{track_count:03d}] Saved {mp3_path.name}", flush=True)
 
     return track_paths

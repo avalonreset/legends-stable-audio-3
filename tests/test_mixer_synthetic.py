@@ -135,6 +135,62 @@ class MixerSyntheticTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Invalid audio bitrate"):
                 mix_tracks([track], root / "new.mp3", bitrate="320k;evil")
 
+    def test_analyze_json_output_writes_atomically_and_blocks_concurrent_overwrite(self):
+        import json
+        from unittest.mock import patch
+
+        from legends_sa3.cli import main as cli_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            track = root / "001.wav"
+            write_tone(track, 220, 1.0, sample_rate=8000)
+            json_out = root / "analysis.json"
+
+            fake_audio = np.full((8000, 2), 0.2, dtype=np.float32)
+
+            def create_concurrently(*_args, **_kwargs):
+                json_out.write_text('{"preexisting": true}\n', encoding="utf-8")
+                return fake_audio
+
+            with patch("legends_sa3.cli.decode_audio", side_effect=create_concurrently):
+                with self.assertRaisesRegex(SystemExit, "--overwrite"):
+                    cli_main(
+                        [
+                            "analyze",
+                            "--input-dir",
+                            str(root),
+                            "--pattern",
+                            "*.wav",
+                            "--sample-rate",
+                            "8000",
+                            "--json-output",
+                            str(json_out),
+                        ]
+                    )
+            self.assertEqual(json.loads(json_out.read_text(encoding="utf-8")), {"preexisting": True})
+            self.assertEqual(list(root.glob("*.tmp")), [])
+
+            with patch("legends_sa3.cli.decode_audio", return_value=fake_audio):
+                rc = cli_main(
+                    [
+                        "analyze",
+                        "--input-dir",
+                        str(root),
+                        "--pattern",
+                        "*.wav",
+                        "--sample-rate",
+                        "8000",
+                        "--json-output",
+                        str(json_out),
+                        "--overwrite",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            saved = json.loads(json_out.read_text(encoding="utf-8"))
+            self.assertEqual(len(saved["tracks"]), 1)
+            self.assertNotIn(b"\r", json_out.read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()

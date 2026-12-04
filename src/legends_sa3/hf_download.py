@@ -213,14 +213,19 @@ DEFAULT_MODEL_REVISIONS: dict[str, str] = {
 FORBIDDEN_WEIGHT_PATTERNS = [
     "*.bin",
     "*.ckpt",
+    "*.pickle",
     "*.pkl",
     "*.pt",
     "*.pth",
 ]
 FORBIDDEN_BINARY_PATTERNS = [
-    "*.so",
     "*.dll",
     "*.dylib",
+    "*.exe",
+    "*.py",
+    "*.pyd",
+    "*.so",
+    "*.so.*",
 ]
 COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 MAX_CONFIG_BYTES = 1_048_576
@@ -281,6 +286,8 @@ def download_model(model: str, output: Path, *, revision: str | None = None) -> 
     resolved_revision = _validate_commit_sha(spec.revision if revision is None else revision)
 
     reject_symlink_path(output, "model output directory")
+    if output.exists():
+        _reject_downloaded_symlinks(output)
     output.mkdir(parents=True, exist_ok=True)
 
     # Uses only kwargs supported across huggingface_hub 0.23+, 1.x, and 2.x
