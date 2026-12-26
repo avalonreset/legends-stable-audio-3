@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 import sys
@@ -14,6 +15,8 @@ from .prompts import NEGATIVE_PROMPT_INSTRUMENTAL, build_prompt
 
 BITRATE_RE = re.compile(r"^[1-9]\d{1,3}[kK]?$")
 MAX_CONFIG_BYTES = 1_048_576
+DEFAULT_INSTRUMENTAL_CFG_SCALE = 2.0
+DEFAULT_VOCAL_CFG_SCALE = 1.0
 
 
 def add_stable_audio_repo(repo: Path | None) -> None:
@@ -122,7 +125,7 @@ def generate_track_batch(
     track_count: int,
     track_seconds: int,
     steps: int,
-    cfg_scale: float,
+    cfg_scale: float | None = None,
     seed_base: int,
     mp3_bitrate: str,
     bpm: int | None = None,
@@ -132,6 +135,16 @@ def generate_track_batch(
     custom_style: str | None = None,
     overwrite: bool = False,
 ) -> list[Path]:
+    if cfg_scale is None:
+        resolved_cfg = DEFAULT_INSTRUMENTAL_CFG_SCALE if instrumental else DEFAULT_VOCAL_CFG_SCALE
+    else:
+        if isinstance(cfg_scale, bool) or not isinstance(cfg_scale, (int, float)):
+            raise ValueError("cfg_scale must be a finite positive number")
+        resolved_cfg = float(cfg_scale)
+        if not math.isfinite(resolved_cfg) or resolved_cfg <= 0:
+            raise ValueError("cfg_scale must be a finite positive number")
+    cfg_scale = resolved_cfg
+
     if not BITRATE_RE.fullmatch(mp3_bitrate):
         raise ValueError(f"Invalid MP3 bitrate: {mp3_bitrate!r}")
     reject_symlink_path(output_dir, "output directory")
@@ -147,6 +160,26 @@ def generate_track_batch(
     if lora_strength is not None and not lora_ckpt_paths:
         raise ValueError("--lora-strength requires at least one --lora-ckpt-path")
     validated_loras = validate_lora_ckpt_paths(lora_ckpt_paths)
+
+    negative_prompt_applied = bool(negative_prompt) and cfg_scale != 1.0
+    effective_negative_prompt = negative_prompt if negative_prompt_applied else None
+    if negative_prompt and not negative_prompt_applied:
+        if instrumental:
+            print(
+                "WARNING: --cfg-scale 1.0 bypasses the negative prompt; vocal, speech, "
+                "choir, chant, and riser suppression is inactive at cfg_scale=1.0. "
+                "Omit --cfg-scale (defaults to 2.0 for instrumental runs) or pass "
+                "--cfg-scale 2.0 to enforce negative guidance.",
+                file=sys.stderr,
+                flush=True,
+            )
+        else:
+            print(
+                "WARNING: --cfg-scale 1.0 bypasses the negative prompt; "
+                "pass --cfg-scale above 1.0 (for example --cfg-scale 2.0) to apply negative guidance.",
+                file=sys.stderr,
+                flush=True,
+            )
 
     model, torch, torchaudio = load_model(model_dir, stable_audio_repo)
     sample_rate = model.model.sample_rate
@@ -165,15 +198,6 @@ def generate_track_batch(
         )
     track_dir.mkdir(parents=True, exist_ok=True)
     temp_dir.mkdir(parents=True, exist_ok=True)
-
-    negative_prompt_applied = negative_prompt is not None and cfg_scale != 1.0
-    effective_negative_prompt = negative_prompt if negative_prompt_applied else None
-    if negative_prompt and not negative_prompt_applied:
-        print(
-            "Note: negative prompt is inactive at cfg_scale=1.0; "
-            "instrumental control comes from the positive VocalType tag.",
-            flush=True,
-        )
 
     manifest = {
         "model": model_dir.resolve().name or model_dir.name,

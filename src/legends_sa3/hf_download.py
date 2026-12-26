@@ -93,7 +93,10 @@ MODEL_SPECS: dict[str, ModelSpec] = {
         allow_patterns=SA3_STANDARD_ALLOW_PATTERNS,
         has_model_config=True,
         has_t5gemma=True,
-        notes="Post-trained Stable Audio 3 Medium default checkpoint (8 steps, CFG 1.0).",
+        notes=(
+            "Post-trained Stable Audio 3 Medium default checkpoint (8 steps; CLI defaults to "
+            "CFG 2.0 on instrumental runs to enforce vocal-blocking negative prompts, or 1.0 with --allow-vocals)."
+        ),
     ),
     "stable-audio-3-medium-base": ModelSpec(
         key="stable-audio-3-medium-base",

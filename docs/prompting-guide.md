@@ -96,8 +96,9 @@ tournament:
 
 1. Write three or four prompt families: literal metadata, scene/context,
    production-era, and role/restraint.
-2. Generate `45-90s` canaries at `8` steps and `cfg_scale=1.0`, using at least
-   four seeds per family.
+2. Generate `45-90s` canaries at `8` steps and `cfg_scale=2.0` for instrumental
+   beds (so vocal-blocking negative guidance is active), using at least four
+   seeds per family.
 3. Review blind for musicality, prompt adherence, voiceover space, unwanted
    vocal texture, repetition, and technical artifacts.
 4. Promote only the winning prompt and seed neighborhood to longer sources.
@@ -185,36 +186,40 @@ repetition and bland development become easier to hear as duration increases.
 ## Steps And CFG
 
 The post-trained Stable Audio 3 Medium checkpoint is designed for eight-step
-Ping-Pong sampling with guidance already internalized during post-training.
-This wrapper therefore defaults to `cfg_scale=1.0` and `steps=8`. Going above
-eight steps does not necessarily improve this checkpoint. If a prompt is weak,
-improve the prompt and explore seeds before adding steps.
+Ping-Pong sampling, and at `cfg_scale=1.0` the sampler ignores negative prompts.
+Because instrumental music beds can still leak speech-like or vocal-like
+artifacts when negative prompts are inactive, `legends-sa3 generate` defaults
+to `steps=8` and `cfg_scale=2.0` on instrumental runs so negative guidance
+actively fires (`--allow-vocals` defaults to `cfg_scale=1.0`). Passing
+`--cfg-scale 1.0` explicitly remains supported and prints a clear warning on
+`stderr` that negative prompts are bypassed. Going above eight steps does not
+necessarily improve this checkpoint. If a prompt is weak, improve the prompt
+and explore seeds before adding steps.
 
 ## Negative Prompts
 
 By default, Legends Stable Audio 3 requests instrumental music positively with
-`TrackType: Music, VocalType: Instrumental`. This is the primary control at the
-default `cfg_scale=1.0`.
-
-The wrapper also keeps an instrumental negative-prompt recipe for experiments
-with `--cfg-scale` above `1.0`:
+`TrackType: Music, VocalType: Instrumental` and applies the instrumental
+negative prompt automatically at the default `cfg_scale=2.0`:
 
 ```text
-vocals, singing, rapping, spoken words, voice, lyrics, crowd noise, harsh
-distortion, clipping, sudden genre switch, jarring transition
+vocals, singing, rapping, speech, spoken words, chants, choir, vocal chops,
+crowd noise, piercing lead, harsh upper mids, harsh distortion, sirens,
+sudden drops, trailer risers, cinematic booms, clipping, abrupt genre switch,
+jarring transition
 ```
 
 Use `--allow-vocals` only when you do not want that instrumental bias. It does
 not make Stable Audio 3 sing written lyrics. It only stops this wrapper from
-suppressing vocal-like textures.
+suppressing vocal-like textures (and lowers the default CFG scale to `1.0`).
 
-Important: a negative prompt is inactive at `cfg_scale=1.0`. The manifest now
-records both the requested negative prompt and whether it was actually applied.
+Important: a negative prompt is bypassed at `cfg_scale=1.0`. The manifest
+records both the requested negative prompt and whether it was actually applied,
+and explicit `--cfg-scale 1.0` runs emit a `stderr` warning whenever a negative
+prompt is present.
 
-If testing negative guidance deliberately, compare the same prompt and seed at
-`cfg_scale=1.0` and a small non-default CFG value. Treat that as an experiment,
-not an upgrade path: Medium was post-trained not to require CFG, and a higher
-number is not evidence of higher quality.
+If testing `cfg_scale=1.0` against `cfg_scale=2.0` deliberately, compare the
+same prompt and seed and verify that no vocal or speech bleed appears at `1.0`.
 
 For user-facing release examples, prefer instrumental prompts unless the example
 is explicitly showing the vocal limitation.

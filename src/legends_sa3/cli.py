@@ -50,7 +50,11 @@ from .prompts import (
     list_presets,
     slugify_style,
 )
-from .sa3_runner import generate_track_batch
+from .sa3_runner import (
+    DEFAULT_INSTRUMENTAL_CFG_SCALE,
+    DEFAULT_VOCAL_CFG_SCALE,
+    generate_track_batch,
+)
 from .skill_distribution import bundled_skill_path, install_bundled_skill, validate_skill
 
 
@@ -87,8 +91,8 @@ def add_prompt_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--negative-prompt",
         help=(
-            "Override the default negative prompt. Negative guidance is inactive "
-            "at --cfg-scale 1.0."
+            "Override the default negative prompt. Applied automatically at the "
+            "instrumental default --cfg-scale 2.0; bypassed at --cfg-scale 1.0."
         ),
     )
 
@@ -132,6 +136,15 @@ def resolved_negative_prompt(args: argparse.Namespace) -> str:
     if args.negative_prompt is not None:
         return args.negative_prompt
     return NEGATIVE_PROMPT_GENERAL if args.allow_vocals else NEGATIVE_PROMPT_INSTRUMENTAL
+
+
+def resolved_cfg_scale(args: argparse.Namespace) -> float:
+    explicit = getattr(args, "cfg_scale", None)
+    if explicit is not None:
+        return float(explicit)
+    if getattr(args, "allow_vocals", False):
+        return DEFAULT_VOCAL_CFG_SCALE
+    return DEFAULT_INSTRUMENTAL_CFG_SCALE
 
 
 def resolved_recipe(args: argparse.Namespace) -> str | None:
@@ -276,7 +289,17 @@ def cmd_prompt(args: argparse.Namespace) -> int:
         print()
     print("negative_prompt:")
     print(resolved_negative_prompt(args))
-    print("negative_prompt_status: inactive at the generation default cfg_scale=1.0")
+    default_cfg = resolved_cfg_scale(args)
+    if default_cfg != 1.0:
+        print(
+            f"negative_prompt_status: active at the instrumental generation default "
+            f"cfg_scale={default_cfg:.1f} (bypassed if overridden to --cfg-scale 1.0)"
+        )
+    else:
+        print(
+            "negative_prompt_status: inactive at the --allow-vocals default cfg_scale=1.0 "
+            "(pass --cfg-scale 2.0 or higher to apply negative guidance)"
+        )
     return 0
 
 
@@ -467,12 +490,14 @@ def cmd_generate(args: argparse.Namespace) -> int:
         raise SystemExit(
             f"Refusing to overwrite existing master mix without --overwrite: {final}"
         )
+    instrumental = not args.allow_vocals
+    cfg_scale = resolved_cfg_scale(args)
+    negative_prompt = resolved_negative_prompt(args)
     print(
         f"Plan: {plan.track_count} tracks x {plan.track_seconds}s with "
-        f"{plan.crossfade_seconds}s crossfades = {plan.final_seconds}s"
+        f"{plan.crossfade_seconds}s crossfades = {plan.final_seconds}s "
+        f"(steps={args.steps}, cfg_scale={cfg_scale:g})"
     )
-    instrumental = not args.allow_vocals
-    negative_prompt = resolved_negative_prompt(args)
     try:
         tracks = generate_track_batch(
             model_dir=Path(args.model_dir),
@@ -485,7 +510,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
             track_count=plan.track_count,
             track_seconds=plan.track_seconds,
             steps=args.steps,
-            cfg_scale=args.cfg_scale,
+            cfg_scale=cfg_scale,
             seed_base=args.seed_base,
             mp3_bitrate=args.bitrate,
             bpm=args.bpm,
@@ -1052,7 +1077,16 @@ def build_parser() -> argparse.ArgumentParser:
     generate.add_argument("--track-seconds", default="auto")
     generate.add_argument("--crossfade", type=int, default=12)
     generate.add_argument("--steps", type=int, default=8)
-    generate.add_argument("--cfg-scale", type=float, default=1.0)
+    generate.add_argument(
+        "--cfg-scale",
+        type=float,
+        default=None,
+        help=(
+            "Classifier-free guidance scale. Defaults to 2.0 on instrumental runs so "
+            "negative prompts suppress vocal leaks (1.0 when --allow-vocals is set). "
+            "Explicit --cfg-scale 1.0 bypasses negative prompts with a warning."
+        ),
+    )
     generate.add_argument(
         "--seed-base",
         type=int,

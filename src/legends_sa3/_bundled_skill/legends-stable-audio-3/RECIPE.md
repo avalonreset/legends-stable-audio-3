@@ -49,8 +49,9 @@ web studio, and downstream mixing visibly separate in plans and receipts.
 - Use `legends-sa3 prompt` to preview expanded prompts before expensive long
   runs.
 - For instrumental music, positively prefix `TrackType: Music, VocalType:
-  Instrumental`. At the post-trained Medium default `cfg_scale=1.0`, negative
-  prompts are inactive in the official sampler.
+  Instrumental` and rely on the instrumental `legends-sa3 generate` default
+  `cfg_scale=2.0` so vocal-blocking negative prompts fire reliably. Passing
+  `--cfg-scale 1.0` explicitly bypasses negative prompts with a warning.
 - Use `--allow-vocals` only for vocal-texture experiments, not as a reliable
   lyric or clean-singing feature.
 - For very long outputs, use streaming crossfade mixing. Avoid a single huge ffmpeg
@@ -169,8 +170,10 @@ The GPU setup and short local hardware trials below apply to Medium.
 2. If model files are missing, explain the approval step and run:
    `legends-sa3 download-model --model medium --output ./models/stable-audio-3-medium`.
 3. Help shape the metadata-plus-prose prompt, duration, and seed tournament.
-   Default post-trained Medium to 8 Ping-Pong steps and CFG 1.0. Treat negative
-   guidance at non-default CFG as an experiment, not a quality upgrade.
+   Local instrumental `generate` defaults to 8 Ping-Pong steps and CFG 2.0 so
+   vocal/speech/choir/riser negative prompts apply (`--allow-vocals` defaults
+   to CFG 1.0; explicit `--cfg-scale 1.0` warns that negative prompts are
+   bypassed).
 4. Plan duration when needed. For example:
    `legends-sa3 plan --minutes 60 --vram-gb 16 --crossfade 12`.
 5. Preview prompts when needed. For local Medium music, compare 3-4 prompt families
@@ -179,14 +182,14 @@ The GPU setup and short local hardware trials below apply to Medium.
    as `legends-sa3 generate --model-dir ./models/stable-audio-3-medium
    --stable-audio-repo ../stable-audio-3 --style "lo-fi study hip hop, warm
    Rhodes, soft boom bap drums, 82 BPM" --minutes 1 --track-seconds 60
-   --seed-base 41000 --steps 8 --cfg-scale 1 --output ./output/canary-41000`.
+   --seed-base 41000 --steps 8 --cfg-scale 2.0 --output ./output/canary-41000`.
    Repeat with a new output directory and seed base. `--seed-base` is the first
    track's seed; later tracks increment by one.
 6. Generate:
    `legends-sa3 generate --model-dir ./models/stable-audio-3-medium
    --stable-audio-repo ../stable-audio-3 --style "lo-fi study hip hop, warm
    Rhodes, soft boom bap drums, 82 BPM" --minutes 60 --vram-gb 16
-   --seed-base 41000 --steps 8 --cfg-scale 1 --output ./output/lofi-study-60m`.
+   --seed-base 41000 --steps 8 --cfg-scale 2.0 --output ./output/lofi-study-60m`.
 7. Optionally load native Stable Audio 3 LoRA or DoRA adapters:
    `legends-sa3 generate --lora-ckpt-path ./adapters/eisbach-medium/model.safetensors --lora-strength 1.0 ...`.
 8. Use `legends-sa3 lora-studio install/start/import/list-adapters` when the user

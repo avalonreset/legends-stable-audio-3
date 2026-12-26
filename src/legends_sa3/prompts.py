@@ -9,8 +9,10 @@ NEGATIVE_PROMPT_GENERAL = (
 )
 
 NEGATIVE_PROMPT_INSTRUMENTAL = (
-    "vocals, singing, rapping, spoken words, speech, crowd noise, "
-    "harsh distortion, clipping, sudden genre switch, jarring transition"
+    "vocals, singing, rapping, speech, spoken words, chants, choir, vocal chops, "
+    "crowd noise, piercing lead, harsh upper mids, harsh distortion, sirens, "
+    "sudden drops, trailer risers, cinematic booms, clipping, "
+    "abrupt genre switch, jarring transition"
 )
 
 
@@ -116,7 +118,6 @@ TRIP_HOP_TRANCE = GenrePreset(
         "gated supersaw pad swells",
         "dark plucked synth ostinato",
         "filtered trance lead motif",
-        "granular vocal-like synth texture without words",
         "metallic delay stabs",
         "pulsing analog sequence",
         "wide resonant pad and sharp arps",

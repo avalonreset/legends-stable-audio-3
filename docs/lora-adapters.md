@@ -29,7 +29,7 @@ legends-sa3 generate `
   --minutes 6 `
   --vram-gb 24 `
   --steps 8 `
-  --cfg-scale 1.0 `
+  --cfg-scale 2.0 `
   --lora-ckpt-path .\adapters\eisbach-medium\model.safetensors `
   --lora-strength 1.0 `
   --output .\output\eisbach-breakbeat-test

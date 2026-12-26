@@ -1,7 +1,7 @@
 {
   "schema": "legends.routes/v1",
   "module": "legends-stable-audio-3",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "entrypoints": [
     "legends-sa3"
   ],
@@ -188,9 +188,9 @@
     {
       "id": "legends-sa3:generate",
       "cli": "legends-sa3",
-      "command": "generate --model-dir DIR --output DIR [--stable-audio-repo DIR] [--style TEXT] [--lora-ckpt-path FILE] [--lora-strength F] [--overwrite]",
+      "command": "generate --model-dir DIR --output DIR [--stable-audio-repo DIR] [--style TEXT] [--cfg-scale 2.0] [--lora-ckpt-path FILE] [--lora-strength F] [--overwrite]",
       "surface": "local-medium",
-      "summary": "Generate resumable local GPU batches with sequential seeds, optional native .safetensors LoRA/DoRA adapters, and MP3 mixing.",
+      "summary": "Generate resumable local GPU batches with sequential seeds, instrumental CFG 2.0 vocal-blocking default, optional native .safetensors LoRA/DoRA adapters, and MP3 mixing.",
       "mode": "local-compute",
       "requires_confirmation": false,
       "auth": "none",

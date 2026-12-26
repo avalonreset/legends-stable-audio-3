@@ -17,13 +17,13 @@ planning, and troubleshooting.
 ## Default long-mix formula
 
 - Prompt style: free-form `--style`, or optional `--recipe`
-- Negative prompt: vocals, lyrics, harsh distortion, clipping, jarring transitions
+- Negative prompt: vocals, singing, rapping, speech, spoken words, chants, choir, vocal chops, crowd noise, piercing lead, harsh upper mids, harsh distortion, sirens, sudden drops, trailer risers, cinematic booms, clipping, abrupt genre switch, jarring transition
 - Segment length on 24 GB VRAM: `380s`
 - Crossfade: `12s`
 - Mix policy: `active-cue`
 - MP3 bitrate: `320k`
 - Steps: `8`
-- CFG scale: `1.0`
+- CFG scale: `2.0` on instrumental runs (so negative prompts fire; `1.0` with `--allow-vocals`, or explicit `--cfg-scale 1.0` with a bypass warning)
 
 ## Commands
 

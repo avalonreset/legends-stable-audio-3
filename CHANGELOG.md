@@ -2,6 +2,18 @@
 
 All notable changes to `legends-stable-audio-3` will be documented here.
 
+## 0.2.1 - 2026-12-26
+
+### Changed
+
+- Default local `legends-sa3 generate` to `--cfg-scale 2.0` on instrumental runs (`--allow-vocals` defaults to `1.0`) so negative prompts actively fire instead of being silently bypassed at `cfg_scale=1.0`. Explicit `--cfg-scale 1.0` overrides remain supported and emit a clear warning on `stderr` noting that negative-prompt suppression is inactive at `1.0`.
+- Updated `legends-sa3 prompt` status reporting and local documentation to reflect the active instrumental `cfg_scale=2.0` default and explicit `1.0` bypass warning.
+- Expanded `NEGATIVE_PROMPT_INSTRUMENTAL` in `src/legends_sa3/prompts.py` to block `chants`, `choir`, `vocal chops`, `piercing lead`, `harsh upper mids`, `sirens`, `sudden drops`, `trailer risers`, `cinematic booms`, and `abrupt genre switch` alongside `vocals`, `singing`, `rapping`, `speech`, `spoken words`, `crowd noise`, `harsh distortion`, `clipping`, and `jarring transition`.
+
+### Fixed
+
+- Removed `"granular vocal-like synth texture without words"` from the `trip-hop-trance` recipe's instrument pool in `src/legends_sa3/prompts.py` to prevent unintended vocal-like bleed in instrumental generations.
+
 ## 0.2.0 - 2026-12-03
 
 ### Added

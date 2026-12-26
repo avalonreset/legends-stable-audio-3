@@ -51,8 +51,10 @@ Record the omission rather than inventing a tempo.
 
 ## Local Medium tournament
 
-Default the post-trained Medium checkpoint to 8 Ping-Pong steps and CFG 1.0.
-At CFG 1.0, the reviewed sampler does not apply the negative prompt.
+Default local instrumental Medium runs to 8 Ping-Pong steps and CFG 2.0 so the
+instrumental negative prompt suppresses vocal, speech, choir, chant, and riser
+bleed. At CFG 1.0, the sampler bypasses the negative prompt (`--allow-vocals`
+defaults to CFG 1.0, and explicit `--cfg-scale 1.0` prints a warning).
 
 1. Write 3-4 prompt families: literal metadata, scene/context, production
    character, and role/restraint.
@@ -63,9 +65,9 @@ At CFG 1.0, the reviewed sampler does not apply the negative prompt.
 5. Promote only the winning family and adjacent seed neighborhood.
 6. Choose long-source duration after the sound is approved.
 
-If unwanted content repeats at CFG 1.0, strengthen positive modality and
-arrangement language and test more seeds first. Any higher-CFG negative-prompt
-test is a controlled experiment, not an automatic quality upgrade.
+If unwanted content repeats even at CFG 2.0, strengthen positive modality and
+arrangement language, check for vocal-adjacent phrasing in the prompt, and test
+additional seeds.
 
 ## Hosted Large full-song calibration
 
@@ -107,8 +109,9 @@ finished UI or video effect, and do not let SFX become a constant layer.
 
 - Wrong genre/mood: change one prompt-family variable or seed.
 - Crowded under speech: reduce instruments, lead density, and midrange activity.
-- Vocal-like material at CFG 1.0: strengthen positive instrumental routing and
-  search seeds; do not claim the negative prompt protected the output.
+- Vocal-like material at CFG 1.0: negative prompts are bypassed at CFG 1.0; use
+  the instrumental default CFG 2.0, remove vocal-adjacent wording from the
+  positive prompt, and re-seed.
 - Repetition or bland drift: shorten sources and assemble selected sections.
 - Static, buzz, silence, collapse: inspect runtime, precision, attention backend,
   model integrity, and seed before endlessly rewriting prose.

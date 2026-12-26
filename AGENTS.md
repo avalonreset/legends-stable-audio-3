@@ -48,9 +48,10 @@ to the repo root.
 1. Run `legends-sa3 doctor`.
 2. If model files are missing, guide the user through `hf auth login` and:
    `legends-sa3 download-model --model medium --output ./models/stable-audio-3-medium`.
-3. Shape a metadata-plus-prose prompt and seed tournament. Default the
-   post-trained Medium checkpoint to 8 steps and CFG 1.0; negative prompts are
-   inactive at CFG 1.0.
+3. Shape a metadata-plus-prose prompt and seed tournament. Local `generate`
+   defaults to 8 steps and CFG 2.0 on instrumental runs so vocal-blocking
+   negative prompts apply (`--allow-vocals` defaults to CFG 1.0); explicit
+   `--cfg-scale 1.0` bypasses negative prompts with a warning.
 4. Plan the run with `legends-sa3 plan --minutes <n>` or `--hours <n>` when the
    user wants a long assembled mix.
 5. Preview prompts with `legends-sa3 prompt` when the user is exploring a style.

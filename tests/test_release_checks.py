@@ -36,12 +36,12 @@ class ReleaseChecksTests(unittest.TestCase):
         check_release = _load_script("check_release")
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            (root / "pyproject.toml").write_bytes(b'version = "0.2.0"\n')
+            (root / "pyproject.toml").write_bytes(b'version = "0.2.1"\n')
             (root / "src" / "legends_sa3").mkdir(parents=True)
-            (root / "src" / "legends_sa3" / "__init__.py").write_bytes(b'__version__ = "0.2.0"\n')
-            (root / "CITATION.cff").write_bytes(b'version: "0.2.0"\n')
-            (root / "CHANGELOG.md").write_bytes(b"## 0.2.0\n")
-            (root / "routes.json").write_bytes(b'{"version": "0.2.0"}\n')
+            (root / "src" / "legends_sa3" / "__init__.py").write_bytes(b'__version__ = "0.2.1"\n')
+            (root / "CITATION.cff").write_bytes(b'version: "0.2.1"\n')
+            (root / "CHANGELOG.md").write_bytes(b"## 0.2.1\n")
+            (root / "routes.json").write_bytes(b'{"version": "0.2.1"}\n')
             (root / "crlf_sample.md").write_bytes(b"# Hello\r\nWorld\r\n")
 
             issues = check_release.check(root)
@@ -54,12 +54,12 @@ class ReleaseChecksTests(unittest.TestCase):
         release_checks = _load_script("release_checks")
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            wheel_path = root / "legends_stable_audio_3-0.2.0-py3-none-any.whl"
+            wheel_path = root / "legends_stable_audio_3-0.2.1-py3-none-any.whl"
             with zipfile.ZipFile(wheel_path, "w") as whl:
-                whl.writestr("legends_stable_audio_3-0.2.0.dist-info/licenses/LICENSE", b"Apache\n")
-                whl.writestr("legends_stable_audio_3-0.2.0.dist-info/licenses/NOTICE", b"Notice\n")
+                whl.writestr("legends_stable_audio_3-0.2.1.dist-info/licenses/LICENSE", b"Apache\n")
+                whl.writestr("legends_stable_audio_3-0.2.1.dist-info/licenses/NOTICE", b"Notice\n")
                 whl.writestr(
-                    "legends_stable_audio_3-0.2.0.dist-info/licenses/THIRD_PARTY_NOTICES.md",
+                    "legends_stable_audio_3-0.2.1.dist-info/licenses/THIRD_PARTY_NOTICES.md",
                     b"# Notices\n",
                 )
                 whl.writestr(
@@ -76,12 +76,12 @@ class ReleaseChecksTests(unittest.TestCase):
                 wheel_errors,
             )
 
-            sdist_path = root / "legends_stable_audio_3-0.2.0.tar.gz"
+            sdist_path = root / "legends_stable_audio_3-0.2.1.tar.gz"
             with tarfile.open(sdist_path, "w:gz") as tar:
                 for member_name, payload in (
-                    ("pkg-0.2.0/LICENSE", b"Apache\n"),
-                    ("pkg-0.2.0/NOTICE", b"Notice\n"),
-                    ("pkg-0.2.0/THIRD_PARTY_NOTICES.md", b"# Notices\n"),
+                    ("pkg-0.2.1/LICENSE", b"Apache\n"),
+                    ("pkg-0.2.1/NOTICE", b"Notice\n"),
+                    ("pkg-0.2.1/THIRD_PARTY_NOTICES.md", b"# Notices\n"),
                 ):
                     info = tarfile.TarInfo(member_name)
                     info.size = len(payload)
